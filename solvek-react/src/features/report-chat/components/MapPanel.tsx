@@ -23,6 +23,7 @@ type MapPanelProps = {
   isResizing?: boolean;
   isResizeHover?: boolean;
   overlayRequest?: MapOverlayRequest | null;
+  onOverlayClear?: () => void;
   onResizeStart?: (event: PointerEvent<HTMLDivElement>) => void;
   onResizeEnter?: () => void;
   onResizeLeave?: () => void;
@@ -91,7 +92,7 @@ const MAX_ACTIVE_LAYERS = 5;
 const INITIAL_MAP_CENTER: L.LatLngExpression = [35.272, 128.406];
 const INITIAL_MAP_ZOOM = 14;
 const MAP_MARKER_POSITION: L.LatLngExpression = [35.272, 128.406];
-const MAP_PIN_ICON_URL = "./image/icon/Pin.svg";
+const MAP_PIN_ICON_URL = "./image/icon/default/report.svg";
 const MAP_LOCATION_ADDRESS = mapDocument.location;
 const MAP_MARKER_REPORT_INFO = "함안 윤내리 토기가마 I · 도면 14. 1~2호 토기가마 평면도";
 const REPORT_OVERLAY_IMAGE_URL = "./image/sample/report-page-map.svg";
@@ -131,6 +132,7 @@ export function MapPanel({
   isResizing = false,
   isResizeHover = false,
   overlayRequest = null,
+  onOverlayClear,
   onResizeStart,
   onResizeEnter,
   onResizeLeave,
@@ -237,9 +239,10 @@ export function MapPanel({
 
     const markerIcon = L.icon({
       iconUrl: MAP_PIN_ICON_URL,
-      iconSize: [28, 35],
-      iconAnchor: [14, 35],
-      tooltipAnchor: [0, -32],
+      iconSize: [26, 26],
+      iconAnchor: [13, 13],
+      tooltipAnchor: [0, -14],
+      className: "report-map-marker",
     });
 
     const marker = L.marker(MAP_MARKER_POSITION, {
@@ -519,11 +522,17 @@ export function MapPanel({
   };
 
   const deleteReportOverlay = () => {
+    if (applyToastTimerRef.current !== null) {
+      window.clearTimeout(applyToastTimerRef.current);
+      applyToastTimerRef.current = null;
+    }
+
     removeAppliedReportImageOverlay();
-    setReportOverlay((current) => ({ ...current, visible: false }));
+    setReportOverlay({ ...REPORT_OVERLAY_INITIAL, visible: false });
     setIsImageAdjustExpanded(false);
     setIsReportOverlayApplied(false);
     setIsApplyToastVisible(false);
+    onOverlayClear?.();
   };
 
   const applyReportOverlay = () => {
@@ -840,66 +849,96 @@ export function MapPanel({
         {reportOverlay.visible && isImageAdjustExpanded && (
           <div className="map-image-adjust-panel" aria-label="이미지 조정">
             <div className="map-image-adjust-panel__head">
-              <h3 className="body2-sb-16 color-slate-900">이미지 조정</h3>
+              <h3 className="map-image-adjust-panel__title body2-m-16 color-black">이미지 조정</h3>
               <button
-                className="map-panel__icon-btn"
+                className="map-image-adjust-panel__collapse"
                 type="button"
                 aria-label="이미지 조정 접기"
                 onClick={() => setIsImageAdjustExpanded(false)}
               >
-                <i className="align-corner-icon" aria-hidden="true"></i>
+                <img src="./image/icon/image-adjust/align-corner.svg" alt="" />
               </button>
             </div>
-            <label className="map-image-adjust-panel__row">
-              <span className="body3-r-14 color-slate-700">투명도</span>
-              <input
-                type="range"
-                min="0.15"
-                max="1"
-                step="0.05"
-                value={reportOverlay.opacity}
-                onChange={(event) => updateReportOverlay({ opacity: Number(event.target.value) })}
-              />
-              <span className="body3-sb-14 color-slate-900">{Math.round(reportOverlay.opacity * 100)}%</span>
-            </label>
-            <div className="map-image-adjust-panel__row">
-              <span className="body3-r-14 color-slate-700">위치</span>
-              <span className="body3-r-14 color-slate-600">드래그 또는 방향키</span>
-            </div>
-            <div className="map-image-adjust-panel__row">
-              <span className="body3-r-14 color-slate-700">미세 조정</span>
-              <div className="map-image-adjust-panel__buttons">
-                <button type="button" onClick={() => nudgeReportOverlay(-8, 0)} aria-label="왼쪽 이동">←</button>
-                <button type="button" onClick={() => nudgeReportOverlay(0, -8)} aria-label="위로 이동">↑</button>
-                <button type="button" onClick={() => nudgeReportOverlay(0, 8)} aria-label="아래로 이동">↓</button>
-                <button type="button" onClick={() => nudgeReportOverlay(8, 0)} aria-label="오른쪽 이동">→</button>
+            <div className="map-image-adjust-panel__body">
+              <div className="map-image-adjust-panel__controls">
+                <div className="map-image-adjust-panel__group">
+                  <label className="map-image-adjust-panel__opacity">
+                    <span className="body3-r-14 color-black">투명도</span>
+                    <span className="map-image-adjust-panel__opacity-control">
+                      <input
+                        className="map-image-adjust-panel__range"
+                        type="range"
+                        min="0.15"
+                        max="1"
+                        step="0.05"
+                        value={reportOverlay.opacity}
+                        aria-valuetext={`${Math.round(reportOverlay.opacity * 100)}%`}
+                        onChange={(event) => updateReportOverlay({ opacity: Number(event.target.value) })}
+                      />
+                      <span className="map-image-adjust-panel__percent body3-m-14 color-black">
+                        {Math.round(reportOverlay.opacity * 100)}%
+                      </span>
+                    </span>
+                  </label>
+                  <div className="map-image-adjust-panel__position">
+                    <span className="map-image-adjust-panel__position-label body3-r-14 color-black">위치</span>
+                    <span className="body3-r-14 color-black">드래그로 이동</span>
+                  </div>
+                </div>
+                <div className="map-image-adjust-panel__adjust">
+                  <div className="map-image-adjust-panel__nudge">
+                    <span className="body3-r-14 color-black">미세 조정</span>
+                    <div className="map-image-adjust-panel__buttons">
+                      <button className="map-image-adjust-panel__icon-btn" type="button" onClick={() => nudgeReportOverlay(-8, 0)} aria-label="왼쪽 이동">
+                        <img className="map-image-adjust-panel__arrow map-image-adjust-panel__arrow--left" src="./image/icon/image-adjust/arrow-up.svg" alt="" />
+                      </button>
+                      <button className="map-image-adjust-panel__icon-btn" type="button" onClick={() => nudgeReportOverlay(0, -8)} aria-label="위로 이동">
+                        <img className="map-image-adjust-panel__arrow" src="./image/icon/image-adjust/arrow-up.svg" alt="" />
+                      </button>
+                      <button className="map-image-adjust-panel__icon-btn" type="button" onClick={() => nudgeReportOverlay(0, 8)} aria-label="아래로 이동">
+                        <img className="map-image-adjust-panel__arrow map-image-adjust-panel__arrow--down" src="./image/icon/image-adjust/arrow-up.svg" alt="" />
+                      </button>
+                      <button className="map-image-adjust-panel__icon-btn" type="button" onClick={() => nudgeReportOverlay(8, 0)} aria-label="오른쪽 이동">
+                        <img className="map-image-adjust-panel__arrow map-image-adjust-panel__arrow--right" src="./image/icon/image-adjust/arrow-up.svg" alt="" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="map-image-adjust-panel__size">
+                    <span className="body3-r-14 color-black">크기</span>
+                    <div className="map-image-adjust-panel__buttons">
+                      <button className="map-image-adjust-panel__icon-btn" type="button" onClick={() => resizeReportOverlay(20)} aria-label="이미지 확대">
+                        <img src="./image/icon/image-adjust/plus.svg" alt="" />
+                      </button>
+                      <button className="map-image-adjust-panel__icon-btn" type="button" onClick={() => resizeReportOverlay(-20)} aria-label="이미지 축소">
+                        <img src="./image/icon/image-adjust/minus.svg" alt="" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="map-image-adjust-panel__rotate">
+                    <span className="body3-r-14 color-black">회전</span>
+                    <div className="map-image-adjust-panel__rotate-control">
+                      <div className="map-image-adjust-panel__buttons">
+                        <button className="map-image-adjust-panel__icon-btn map-image-adjust-panel__icon-btn--plain" type="button" onClick={() => updateReportOverlay({ rotation: reportOverlay.rotation - 5 })} aria-label="반시계 방향 회전">
+                          <img src="./image/icon/image-adjust/rotate-acw.svg" alt="" />
+                        </button>
+                        <button className="map-image-adjust-panel__icon-btn map-image-adjust-panel__icon-btn--plain" type="button" onClick={() => updateReportOverlay({ rotation: reportOverlay.rotation + 5 })} aria-label="시계 방향 회전">
+                          <img src="./image/icon/image-adjust/rotate-cw.svg" alt="" />
+                        </button>
+                      </div>
+                      <span className="body3-r-14 color-black">{reportOverlay.rotation}°</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="map-image-adjust-panel__row">
-              <span className="body3-r-14 color-slate-700">크기</span>
-              <div className="map-image-adjust-panel__buttons">
-                <button type="button" onClick={() => resizeReportOverlay(20)} aria-label="이미지 확대">＋</button>
-                <button type="button" onClick={() => resizeReportOverlay(-20)} aria-label="이미지 축소">－</button>
+              <div className="map-image-adjust-panel__foot">
+                <button className="map-image-adjust-panel__reset body3-m-14" type="button" onClick={resetReportOverlay}>
+                  <img src="./image/icon/image-adjust/reset.svg" alt="" />
+                  초기화
+                </button>
+                <button className="map-image-adjust-panel__apply blue-button-32" type="button" onClick={applyReportOverlay}>
+                  이미지 조정 완료
+                </button>
               </div>
-            </div>
-            <div className="map-image-adjust-panel__row">
-              <span className="body3-r-14 color-slate-700">회전</span>
-              <div className="map-image-adjust-panel__buttons">
-                <button type="button" onClick={() => updateReportOverlay({ rotation: reportOverlay.rotation - 5 })} aria-label="반시계 방향 회전">↺</button>
-                <button type="button" onClick={() => updateReportOverlay({ rotation: reportOverlay.rotation + 5 })} aria-label="시계 방향 회전">↻</button>
-              </div>
-              <span className="body3-sb-14 color-slate-900">{reportOverlay.rotation}°</span>
-            </div>
-            <div className="map-image-adjust-panel__foot flex">
-              <button className="slate-50-button-32 flex-1" type="button" onClick={resetReportOverlay}>
-                초기화
-              </button>
-              <button className="map-image-adjust-panel__delete slate-50-button-32 flex-1" type="button" onClick={deleteReportOverlay}>
-                이미지 삭제
-              </button>
-              <button className="map-image-adjust-panel__apply blue-button-32 flex-1" type="button" onClick={applyReportOverlay}>
-                이미지 적용 완료
-              </button>
             </div>
           </div>
         )}
@@ -1380,23 +1419,23 @@ function getTileLayerConfig(type: MapTypeId) {
 
   if (type === "satellite") {
     return {
-      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      attribution: "Tiles: Esri",
+      url: "https://xdworld.vworld.kr/2d/Satellite/service/{z}/{x}/{y}.jpeg",
+      attribution: "© VWorld",
       maxZoom: 19,
     };
   }
 
   if (type === "soft") {
     return {
-      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      attribution: "OpenStreetMap contributors",
+      url: "https://xdworld.vworld.kr/2d/gray/service/{z}/{x}/{y}.png",
+      attribution: "© VWorld",
       maxZoom: 19,
     };
   }
 
   return {
-    url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attribution: "OpenStreetMap contributors",
+    url: "https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
+    attribution: "© VWorld",
     maxZoom: 19,
   };
 }

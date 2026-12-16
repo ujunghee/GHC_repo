@@ -615,31 +615,76 @@ export function ClueChips({ clues, checkedClues, onToggleChecked, onRemove, onRe
   );
 }
 
-export function EmptyState({ query, onSuggestion }: { query: string; onSuggestion: (text: string) => void }) {
+export type EmptyStateKind = "error" | "not-found" | "no-match";
+
+const EMPTY_ICONS: Record<EmptyStateKind, string> = {
+  error: "./image/icon/default/geoai-robot-error.png",
+  "not-found": "./image/icon/default/geoai-robot-report.png",
+  "no-match": "./image/icon/default/geoai-robot-filter.png",
+};
+
+export function EmptyState({
+  query,
+  kind = "not-found",
+  onSuggestion,
+  onRetry,
+}: {
+  query?: string;
+  kind?: EmptyStateKind;
+  onSuggestion?: (text: string) => void;
+  onRetry?: () => void;
+  onResetFilters?: () => void;
+}) {
+  const title = kind === "error"
+    ? "콘텐츠를 불러오지 못했어요"
+    : kind === "no-match"
+      ? "선택한 조건에 맞는 보고서가 없어요"
+      : `“${query || "검색어"}” 를 찾을 수 없습니다`;
+  const description = kind === "error"
+    ? <>콘텐츠를 표시하는 중 문제가 발생했어요.<br />다시 시도해 주세요.</>
+    : kind === "no-match"
+      ? <>검색어를 바꾸거나 필터 조건을 줄여서<br />다시 검색해 주세요.</>
+      : <>아래에 항목과 비슷한 보고서를<br />찾고 계시나요?</>;
+  const label = kind === "error" ? "콘텐츠 오류" : kind === "no-match" ? "조건에 맞는 보고서 없음" : "검색 결과 없음";
+
   return (
     <motion.section
-      className="flex flex-col align-center text-center mt-40 mb-20"
-      aria-label="검색 결과 없음"
+      className="report-main-empty"
+      aria-label={label}
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={fadeEase}
     >
-      <i className="not-file mb-20" aria-hidden="true"></i>
-      <h2 className="heading9-sb-22 color-slate-900 mb-20">“{query || "489651"}” 를 찾을 수 없습니다</h2>
-      <p className="body2-r-16 color-slate-500 line-160 mb-24">아래에 항목과 비슷한 보고서를<br />찾고 계시나요?</p>
-      <div className="flex flex-row gap-8">
-        {suggestions.map((suggestion) => (
-          <motion.button
-            className="chip border-slate-500 border h-36 w-fit px-12 radius-full flex align-center justify-center bg-white"
-            type="button"
-            key={suggestion}
-            onClick={() => onSuggestion(suggestion)}
-            {...tapScale}
-          >
-            <span className="body2-r-16 color-slate-700">{suggestion}</span>
-          </motion.button>
-        ))}
+      <div className="report-main-empty-figure">
+        <div className="report-main-empty-hero">
+          <div className="report-main-empty-bubble">
+            <p className="report-main-empty-title">{title}</p>
+            <img className="report-main-empty-bubble-tail" src="./image/icon/default/empty-bubble-tail.svg" alt="" width={18} height={18} aria-hidden="true" />
+          </div>
+          <img className="report-main-empty-icon" src={EMPTY_ICONS[kind]} alt="" width={109} height={109} />
+        </div>
+        <p className="report-main-empty-desc">{description}</p>
       </div>
+      {kind === "error" && (
+        <motion.button className="report-main-empty-action" type="button" onClick={onRetry} {...tapScale}>
+          다시 시도
+        </motion.button>
+      )}
+      {kind === "not-found" && onSuggestion && (
+        <div className="report-main-empty-suggestions">
+          {suggestions.map((suggestion) => (
+            <motion.button
+              className="report-main-empty-action"
+              type="button"
+              key={suggestion}
+              onClick={() => onSuggestion(suggestion)}
+              {...tapScale}
+            >
+              {suggestion}
+            </motion.button>
+          ))}
+        </div>
+      )}
     </motion.section>
   );
 }

@@ -1,0 +1,584 @@
+[
+  {
+    "label": "경상남도",
+    "count": 6,
+    "children": [
+      {
+        "label": "전체",
+        "count": 6
+      },
+      {
+        "label": "함안군",
+        "count": 2,
+        "children": [
+          {
+            "label": "전체",
+            "count": 2
+          },
+          {
+            "label": "가야읍",
+            "count": 1
+          },
+          {
+            "label": "법수면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "거창군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "거창읍",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "김해시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "주촌면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "양산시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "동면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "창원시 성산구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "천선동",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "경기도",
+    "count": 4,
+    "children": [
+      {
+        "label": "전체",
+        "count": 4
+      },
+      {
+        "label": "가평군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "가평읍",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "양평군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "용문면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "평택시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "포승읍",
+            "count": 1
+          },
+          {
+            "label": "현덕면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "화성시 만세구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "남양읍",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "전남광주통합특별시",
+    "count": 4,
+    "children": [
+      {
+        "label": "전체",
+        "count": 4
+      },
+      {
+        "label": "광산구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "우산동",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "나주시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "금천면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "무안군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "현경면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "순천시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "해룡면",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "전북특별자치도",
+    "count": 4,
+    "children": [
+      {
+        "label": "전체",
+        "count": 4
+      },
+      {
+        "label": "김제시",
+        "count": 2,
+        "children": [
+          {
+            "label": "전체",
+            "count": 2
+          },
+          {
+            "label": "금구면",
+            "count": 1
+          },
+          {
+            "label": "용지면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "남원시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "대강면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "진안군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "마령면",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "경상북도",
+    "count": 2,
+    "children": [
+      {
+        "label": "전체",
+        "count": 2
+      },
+      {
+        "label": "경주시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "안강읍",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "구미시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "고아읍",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "충청북도",
+    "count": 2,
+    "children": [
+      {
+        "label": "전체",
+        "count": 2
+      },
+      {
+        "label": "청주시 상당구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "가덕면",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "label": "청주시 청원구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "북이면",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "강원특별자치도",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "원주시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "호저면",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "대구광역시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "북구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "노원동2가",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "대전광역시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "대덕구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "신대동",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "부산광역시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "강서구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "명지동",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "서울특별시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "광진구",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "자양동",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "세종특별자치시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "(시군구 미상)",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "label": "울산광역시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "울주군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "웅촌면",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "인천광역시",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "강화군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "교동면",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "제주특별자치도",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "서귀포시",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "서홍동",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "충청남도",
+    "count": 1,
+    "children": [
+      {
+        "label": "전체",
+        "count": 1
+      },
+      {
+        "label": "태안군",
+        "count": 1,
+        "children": [
+          {
+            "label": "전체",
+            "count": 1
+          },
+          {
+            "label": "태안읍",
+            "count": 1
+          }
+        ]
+      }
+    ]
+  }
+]

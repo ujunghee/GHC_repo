@@ -1,334 +1,220 @@
-﻿import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import "swiper/css";
-
-import {
-  ClueChips,
-  EmptyState,
-  FilterRail,
-  GroupedReportSections,
-  HelperMenu,
-  RecentReports,
-  RecommendSlider,
-  ReportGrid,
-  ResultHeader,
-} from "./components/ReportSearchSections";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { EmptyState } from "./components/ReportSearchSections";
+import { AppliedFilters, ChatStartBar, FacetedFilters, MainHeader, MAX_SELECTED_REPORTS, ReportList, SearchSkeleton, HeroSearch, SelectedReportsPanel, SelectionLimitToast, SortSelect, type AppliedChip, type Filters } from "./components/MainSearchSections";
+import { V1MapEmbed } from "./components/V1MapEmbed";
+import { fadeEase } from "./motionConfig";
 import { reportData } from "./data";
-import { buildGroupedReports } from "./searchUtils";
-import { springSnappy, springSoft, tapScale } from "./motionConfig";
-import type { Report, ViewMode } from "./types";
 
-type MainSearchPageProps = {
-  onStartChat?: (reportIds: number[]) => void;
-};
+const emptyFilters = (): Filters => ({ region: [], type: [], era: [] });
+const TOAST_MS = 2400;
 
-export function MainSearchPage({ onStartChat }: MainSearchPageProps) {
-  const [viewportWidth, setViewportWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
+export function MainSearchPage({ onStartChat }: { onStartChat?: (ids: number[]) => void }) {
+  const reducedMotion = useReducedMotion();
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<"home" | "map">("home");
   const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<ViewMode>("default");
-  const [searchHistory, setSearchHistory] = useState<string[]>([]);
-  const [helperOpen, setHelperOpen] = useState(false);
-  const [activeFilters, setActiveFilters] = useState<string[]>([]);
-  const [clues, setClues] = useState<string[]>([]);
-  const [checkedClues, setCheckedClues] = useState<string[]>([]);
-  const [selectedReports, setSelectedReports] = useState<number[]>([]);
-  const helperPopupRef = useRef<HTMLDivElement>(null);
-  const isNarrowViewport = viewportWidth <= 768;
+  const [keyword, setKeyword] = useState("");
+  const [filters, setFilters] = useState<Filters>(emptyFilters);
+  const [sort, setSort] = useState("newest");
+  const [selected, setSelected] = useState<number[]>([]);
+  const [focusReportId, setFocusReportId] = useState<number | null>(null);
+  const [limitToast, setLimitToast] = useState(false);
+  const toastTimer = useRef<number | null>(null);
+  const selectedRef = useRef<number[]>([]);
+  const scrollRef = useRef<HTMLElement>(null);
+  selectedRef.current = selected;
+  const searchAnchorRef = useRef<HTMLDivElement>(null);
+  const skipSearchMotionRef = useRef(false);
+  const headerSearchRef = useRef(false);
+  const [headerSearch, setHeaderSearch] = useState(false);
+  const [searchMotion, setSearchMotion] = useState(true);
+  const contentFade = reducedMotion ? { duration: 0 } : fadeEase;
+
+  const syncHeaderSearch = (forceOff = false) => {
+    const root = scrollRef.current;
+    const anchor = searchAnchorRef.current;
+    if (forceOff || view !== "home" || !root || !anchor || skipSearchMotionRef.current) {
+      if (headerSearchRef.current) {
+        headerSearchRef.current = false;
+        setHeaderSearch(false);
+      }
+      return;
+    }
+    const top = anchor.getBoundingClientRect().top;
+    const line = root.getBoundingClientRect().top + 52;
+    // Hysteresis: turn on at overlap, turn off only after clearing the header by a bit.
+    const next = headerSearchRef.current ? top <= line + 24 : top <= line;
+    if (next === headerSearchRef.current) return;
+    headerSearchRef.current = next;
+    setHeaderSearch(next);
+  };
 
   useEffect(() => {
-    const handleResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    const root = scrollRef.current;
+    if (!root) return;
+    let frame = 0;
+    const update = () => { frame = 0; syncHeaderSearch(); };
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(update); };
+    root.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    const observer = new ResizeObserver(schedule);
+    observer.observe(root);
+    update();
+    return () => { root.removeEventListener("scroll", schedule); window.removeEventListener("resize", schedule); observer.disconnect(); window.cancelAnimationFrame(frame); };
+  }, [loading, view]);
+  useEffect(() => {
+    if (loading || view !== "home") return;
+    const id = window.setTimeout(() => syncHeaderSearch(), 320);
+    return () => window.clearTimeout(id);
+  }, [loading, view]);
+
+  useEffect(() => {
+    // Local prototype loading phase; replace with the report request's pending state when API-connected.
+    const timer = window.setTimeout(() => setLoading(false), 1400);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    if (!helperOpen) return;
-
-    const handlePointerDown = (event: globalThis.MouseEvent) => {
-      const target = event.target as Node;
-      if (helperPopupRef.current?.contains(target)) return;
-      if ((event.target as Element).closest?.("[data-filter-trigger]")) return;
-      setHelperOpen(false);
+    const root = scrollRef.current;
+    if (!root) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") root.classList.add("is-keyboard");
     };
+    const onPointer = () => root.classList.remove("is-keyboard");
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, []);
 
-    document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [helperOpen]);
+  const appliedChips = useMemo<AppliedChip[]>(() => (["region", "type", "era"] as const).flatMap(key => filters[key].map(value => ({ key, value }))), [filters]);
+  const activeTerms = useMemo(() => appliedChips.map(chip => chip.value), [appliedChips]);
+  const selectedReports = useMemo(() => selected.map(id => reportData.find(report => report.id === id)).filter((report): report is (typeof reportData)[number] => !!report), [selected]);
 
-  const toggleClue = (value: string) => {
-    setClues((current) =>
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
-    );
-    setCheckedClues((current) => current.filter((item) => item !== value));
-  };
-
-  const toggleClueChecked = (value: string) => {
-    setCheckedClues((current) =>
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
-    );
-  };
-
-  const resetClues = () => {
-    setClues([]);
-    setCheckedClues([]);
-  };
-
-  const shownReports = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    if (keyword) {
-      return reportData.filter(
-        (report) =>
-          report.title.toLowerCase().includes(keyword) ||
-          report.summary.toLowerCase().includes(keyword) ||
-          report.tags.some((tag) => tag.toLowerCase().includes(keyword)),
-      );
-    }
-    if (mode === "filtered" || mode === "grouped") return reportData.slice(0, 6);
-    return reportData;
-  }, [mode, query]);
-
-  const activeGroupKeywords = checkedClues.length > 0 ? checkedClues : activeFilters;
-
-  const groupedReports = useMemo(
-    () => buildGroupedReports(shownReports, activeGroupKeywords),
-    [activeGroupKeywords, shownReports],
-  );
-
-  const recommendedReports = useMemo(() => {
-    const keywords = Array.from(
-      new Set(
-        searchHistory
-          .flatMap((term) => term.split(/\s+/))
-          .filter((word) => word.length > 1 && !/^[IVXⅠ-Ⅻ]+$/.test(word)),
-      ),
-    );
-    return reportData
-      .filter((report) =>
-        keywords.some(
-          (keyword) =>
-            report.title.includes(keyword) ||
-            report.summary.includes(keyword) ||
-            report.tags.some((tag) => tag.includes(keyword)),
-        ),
-      )
-      .slice(0, 8);
-  }, [searchHistory]);
-
-  const handleSearch = (event?: FormEvent) => {
-    event?.preventDefault();
-    const nextQuery = query.trim();
-
-    if (nextQuery) {
-      const keyword = nextQuery.toLowerCase();
-      const hasResults = reportData.some(
-        (report) =>
-          report.title.toLowerCase().includes(keyword) ||
-          report.summary.toLowerCase().includes(keyword) ||
-          report.tags.some((tag) => tag.toLowerCase().includes(keyword)),
-      );
-      if (hasResults) {
-        setSearchHistory((current) => [nextQuery, ...current.filter((item) => item !== nextQuery)].slice(0, 5));
-      }
-    }
-
-    setMode(nextQuery ? "history" : "default");
-  };
-
-  const toggleFilter = (filter: string) => {
-    setActiveFilters((current) => {
-      const next = current.includes(filter) ? current.filter((item) => item !== filter) : [...current, filter];
-      setMode(next.length > 0 ? "grouped" : query.trim() ? "history" : "default");
-      return next;
+  const shownReports = useMemo(() => reportData.filter(report => {
+    const text = `${report.title} ${report.summary} ${report.tags.join(" ")}`.toLowerCase();
+    if (keyword && !text.includes(keyword.trim().toLowerCase())) return false;
+    return (["region", "type", "era"] as const).every(key => {
+      const values = filters[key];
+      if (!values.length) return true;
+      return values.some(value => {
+        if (value === "전체") return true;
+        const token = value.replace(/ 전체$/, "").trim().toLowerCase();
+        return text.includes(token);
+      });
     });
-  };
-
-  const chooseRecent = (term: string) => {
-    setQuery(term);
-    setMode("history");
-    setSelectedReports([]);
-  };
-
-  const toggleReport = (id: number) => {
-    setSelectedReports((current) => {
-      if (current.includes(id)) return current.filter((item) => item !== id);
-      return [...current, id];
-    });
-  };
-
-  const startChatWithReports = (reportIds: number[]) => {
-    if (reportIds.length === 0) return;
-    onStartChat?.(reportIds);
-  };
-
-  const startChatWithGroup = (reports: Report[]) => {
-    const groupReportIds = reports.map((report) => report.id);
-    if (groupReportIds.length === 0) return;
-    onStartChat?.(groupReportIds);
-  };
-
-  const isEmptyResult = mode === "empty" || (query.trim() !== "" && shownReports.length === 0);
-  const hasGroupedResults = groupedReports.length > 0;
-  const resultCount = query.trim() ? shownReports.length : mode === "grouped" || mode === "filtered" ? 3 : reportData.length;
-  const heading = mode === "recommend" ? "이번엔 어떤 보고서로 이야기를 나눌까요?" : "대화할 발굴보고서를 선택하거나 입력해보세요";
+  }).sort((a, b) => sort === "title" ? a.title.localeCompare(b.title, "ko") : sort === "oldest" ? Number(a.year) - Number(b.year) : Number(b.year) - Number(a.year)), [keyword, filters, sort]);
 
   useEffect(() => {
-    if (!isEmptyResult) return;
-    setSelectedReports((current) => (current.length > 0 ? [] : current));
-  }, [isEmptyResult]);
+    setSelected(current => {
+      const next = current.filter(id => shownReports.some(report => report.id === id));
+      selectedRef.current = next;
+      return next;
+    });
+  }, [shownReports]);
 
+  const changeQuery = (value: string) => { setQuery(value); if (!value) setKeyword(""); };
+  const jumpToTopWithoutMotion = () => {
+    skipSearchMotionRef.current = true;
+    setSearchMotion(false);
+    headerSearchRef.current = false;
+    setHeaderSearch(false);
+    scrollRef.current?.scrollTo({ top: 0 });
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        skipSearchMotionRef.current = false;
+        setSearchMotion(true);
+        syncHeaderSearch();
+      });
+    });
+  };
+  const runSearch = () => {
+    setKeyword(query.trim());
+    jumpToTopWithoutMotion();
+  };
+  const reset = () => { jumpToTopWithoutMotion(); setView("home"); setQuery(""); setKeyword(""); setFilters(emptyFilters()); setSelected([]); };
+  const removeChip = (chip: AppliedChip) => setFilters(current => ({ ...current, [chip.key]: current[chip.key].filter(value => value !== chip.value) }));
+  const resetFilters = () => setFilters(emptyFilters());
+  const showLimitToast = () => {
+    setLimitToast(true);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => {
+      setLimitToast(false);
+      toastTimer.current = null;
+    }, TOAST_MS);
+  };
+  useEffect(() => () => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+  }, []);
+  const toggleSelected = (id: number) => {
+    const current = selectedRef.current;
+    if (current.includes(id)) {
+      const next = current.filter(item => item !== id);
+      selectedRef.current = next;
+      setSelected(next);
+      return;
+    }
+    if (current.length >= MAX_SELECTED_REPORTS) {
+      showLimitToast();
+      return;
+    }
+    const next = [...current, id];
+    selectedRef.current = next;
+    setSelected(next);
+  };
   return (
-    <main className="bg-slate-50 h-screen overflow-auto">
-      <section
-        className="mb-default mt-140 pb-80"
-        aria-label="발굴보고서 검색"
-        style={isNarrowViewport ? { paddingLeft: "1.6rem", paddingRight: "1.6rem" } : undefined}
-      >
-        <header className="text-center mb-50">
-          <h1 className="heading4-b-32 color-slate-900 mb-8">{heading}</h1>
-          <p className="body1-m-18 color-slate-500">AI는 선택한 1개 보고서를 기준으로 요약, 위치, 유구·유물 정보를 답변합니다.</p>
-        </header>
-
-        <form className="main-search-wrapper relative" onSubmit={handleSearch}>
-          <label className="blind" htmlFor="report-search">
-            발굴보고서 검색어
-          </label>
-          <div className="main-search-62 flex align-center gap-8 px-12">
-            <motion.button
-              className={helperOpen ? "filter-tooltip-trigger active flex align-center justify-center" : "filter-tooltip-trigger flex align-center justify-center"}
-              type="button"
-              aria-label="검색 도우미"
-              aria-haspopup="dialog"
-              aria-expanded={helperOpen}
-              aria-controls="helper-popup"
-              data-filter-trigger
-              onClick={() => setHelperOpen((open) => !open)}
-              {...tapScale}
-            >
-              <i className={helperOpen ? "filter-icon active" : "filter-icon"} aria-hidden="true"></i>
-            </motion.button>
-            <input
-              id="report-search"
-              type="search"
-              className="main-search__input body2-r-16 flex-1"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                if (event.target.value.trim() && event.target.value.trim() !== "489651") setMode("history");
-              }}
-              placeholder="“함안의 있는 토기 가마 보고서”, “대청댐 주변 유적발굴” 등 찾고 싶은 발굴보고서를 작성해보세요."
-              autoComplete="off"
-            />
-            <motion.button className="search-button h-fit" type="submit" aria-label="검색" {...tapScale}>
-              <i className="main-search-blue-icon"><span className="blind">검색 버튼</span></i>
-            </motion.button>
-          </div>
-          <AnimatePresence>
-            {helperOpen && (
-              <motion.div
-                key="helper-popup"
-                id="helper-popup"
-                className="map-search-dropdown align-start"
-                role="dialog"
-                aria-label="검색 도우미 단서 추가"
-                initial={{ opacity: 0, y: -10, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -10, scale: 0.98 }}
-                transition={springSnappy}
+      <main className="report-main" ref={scrollRef}>
+        <SelectionLimitToast open={limitToast} />
+        <MainHeader view={view} showSearch={headerSearch} animate={searchMotion} query={query} onQueryChange={changeQuery} onSearch={runSearch} onHome={reset} onMap={() => { scrollRef.current?.scrollTo({ top: 0 }); setView("map"); }} />
+        {view === "map" ? <section className="report-main-map" aria-label="유적 지도"><V1MapEmbed /></section> : <AnimatePresence mode="wait">
+          {loading ? <SearchSkeleton key="skeleton" /> : <motion.div key="content" initial={reducedMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={reducedMotion ? undefined : { opacity: 0 }} transition={contentFade}>
+            <section className="report-main-hero" aria-label="조사보고서 검색">
+              <h1>대화할 조사보고서를 선택하거나 찾아보세요</h1>
+              <div ref={searchAnchorRef} className="report-main-search-anchor">
+                <HeroSearch raised={headerSearch} animate={searchMotion} query={query} onQueryChange={changeQuery} onSearch={runSearch} />
+              </div>
+            </section>
+            <div className="report-main-layout">
+              <FacetedFilters filters={filters} onApply={setFilters} />
+              <motion.section
+                className="report-main-results"
+                aria-label="보고서 검색 결과"
+                initial={reducedMotion ? false : { opacity: 0, y: 28 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={reducedMotion ? { duration: 0 } : { duration: 0.48, ease: [0.33, 0, 0.2, 1], delay: 0.16 }}
               >
-                <div ref={helperPopupRef}>
-                  <HelperMenu clues={clues} onToggleClue={toggleClue} />
+                <div className="report-main-selected-slot">
+                  <SelectedReportsPanel
+                    reports={selectedReports}
+                    onRemove={id => setSelected(current => current.filter(item => item !== id))}
+                    onFocus={setFocusReportId}
+                  />
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </form>
-
-        <>
-          <AnimatePresence initial={false}>
-            {clues.length > 0 && (
-              <motion.div
-                key="clue-chips"
-                initial={{ opacity: 0, height: 0, y: -4 }}
-                animate={{ opacity: 1, height: "auto", y: 0 }}
-                exit={{ opacity: 0, height: 0, y: -4 }}
-                transition={{
-                  height: { duration: 0.4, ease: [0.22, 1, 0.36, 1] },
-                  opacity: { duration: 0.26 },
-                  y: { duration: 0.3, ease: [0.22, 1, 0.36, 1] },
-                }}
-                style={{ overflow: "hidden" }}
-              >
-                <ClueChips clues={clues} checkedClues={checkedClues} onToggleChecked={toggleClueChecked} onRemove={toggleClue} onReset={resetClues} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <div>
-            {isEmptyResult ? (
-              <EmptyState query={query} onSuggestion={(text) => { setQuery(text); setMode("history"); }} />
-            ) : (
-              <>
-                {query.trim() === "" && searchHistory.length > 0 && (
-                  <RecentReports reports={searchHistory} onChoose={chooseRecent} />
+                <div className="report-main-chat-slot">
+                  <ChatStartBar count={selected.length} onStart={() => onStartChat?.(selected)} />
+                </div>
+                <AppliedFilters chips={appliedChips} onRemove={removeChip} onReset={resetFilters} />
+                <div className="report-main-result-header">
+                  <p aria-live="polite">총 <strong>{shownReports.length}</strong> 건</p>
+                  <SortSelect value={sort} onChange={setSort} />
+                </div>
+                {shownReports.length ? (
+                  <ReportList reports={shownReports} selected={selected} keyword={keyword} activeTerms={activeTerms} scrollRoot={scrollRef} focusId={focusReportId} onFocused={() => setFocusReportId(null)} onToggle={toggleSelected} />
+                ) : (
+                  <EmptyState
+                    kind={keyword.trim() ? "not-found" : "no-match"}
+                    query={keyword || appliedChips.map(chip => chip.value).join(" · ")}
+                    onSuggestion={value => { setQuery(value); setKeyword(value); setFilters(emptyFilters()); }}
+                    onResetFilters={resetFilters}
+                  />
                 )}
-
-                <div className="mt-50">
-                  {query.trim() === "" && searchHistory.length >= 5 && recommendedReports.length > 0 && (
-                    <RecommendSlider reports={recommendedReports} selectedReports={selectedReports} onToggle={toggleReport} keyword={query} compact={isNarrowViewport} />
-                  )}
-                  {(mode === "filtered" || mode === "grouped") && <FilterRail activeFilters={activeFilters} onToggle={toggleFilter} />}
-
-                  {hasGroupedResults ? (
-                    <GroupedReportSections
-                      groups={groupedReports}
-                      selectedReports={selectedReports}
-                      onToggle={toggleReport}
-                      onChat={startChatWithGroup}
-                      keyword={query}
-                      compact={isNarrowViewport}
-                    />
-                  ) : (
-                    <>
-                      <ResultHeader label={mode === "grouped" || mode === "filtered" ? activeFilters[0] || "부산" : "총"} count={resultCount} showChat={mode === "grouped" || mode === "filtered"} />
-                      <ReportGrid reports={shownReports} selectedReports={selectedReports} onToggle={toggleReport} keyword={query} compact={isNarrowViewport} />
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </>
-      </section>
-
-      <AnimatePresence>
-        {selectedReports.length > 0 && (
-          <motion.div
-            key="chat-bar"
-            className="fixed bottom-0 left-0 w-full flex justify-center z-index-6"
-            initial={{ opacity: 0, y: 48 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 48 }}
-            transition={springSoft}
-            style={{
-              padding: "6.4rem 2.4rem 2.4rem",
-              background: "linear-gradient(to top, var(--slate-50) 9.6rem, transparent)",
-            }}
-          >
-            <motion.button
-              className="blue-button-48 w-300"
-              type="button"
-              style={{ backgroundImage: "none" }}
-              onClick={() => startChatWithReports(selectedReports)}
-              whileTap={{ scale: 0.97 }}
-              transition={springSnappy}
-            >
-              채팅하기
-            </motion.button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </main>
+              </motion.section>
+            </div>
+          </motion.div>}
+        </AnimatePresence>}
+      </main>
   );
 }
-
-

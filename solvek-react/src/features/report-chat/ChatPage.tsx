@@ -440,7 +440,11 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
                 <SourcePanel embedded title={activeSourceTitle} />
               </div>
               <div className={rightPanelMode === "map" ? "h-full" : "hidden"} aria-hidden={rightPanelMode !== "map"}>
-                <MapPanel embedded overlayRequest={mapOverlayRequest} />
+                <MapPanel
+                  embedded
+                  overlayRequest={mapOverlayRequest}
+                  onOverlayClear={() => setMapOverlayRequest(null)}
+                />
               </div>
             </div>
           </motion.aside>
