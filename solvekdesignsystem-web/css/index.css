@@ -43,3 +43,4 @@
 
 /* 반응형 보정: 기본/컴포넌트 타이포그래피를 최종 덮어쓰기 */
 @import url('./default/responsive.css');
+@import url('./component/report-main.css');

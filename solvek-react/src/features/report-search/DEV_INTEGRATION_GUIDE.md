@@ -647,27 +647,166 @@ kind={keyword.trim() ? "not-found" : "no-match"}
 
 ---
 
-## 12. 개발자 AI용 프롬프트 템플릿
+## 12. Claude AI 전용 작업 가이드
 
-아래를 그대로 붙여 작업을 지시한다.
+개발자가 **Claude**(claude.ai / Claude Code / Cursor에서 Claude 모델)로 이식할 때 쓰는 절차다.  
+Claude는 설명을 잘해도 **마크업·모션을 “개선”하려는 경향**이 있으므로, 아래를 **프로젝트 규칙 + 첫 메시지**에 고정한다.
+
+### 12.1 Claude에게 맡기기 전 (사람)
+
+1. 이 파일 `DEV_INTEGRATION_GUIDE.md`를 레포에 둔다.
+2. 가능하면 아래 **§12.3 `CLAUDE.md` 조각**을 이식 대상 레포 루트(또는 `report-search` 폴더)에 추가한다.  
+   Claude Code / Cursor는 대화 시작 시 이 파일을 우선 읽는다.
+3. 첨부(또는 `@` 참조) 최소 세트:
+   - `DEV_INTEGRATION_GUIDE.md` (이 문서)
+   - `motionConfig.ts`
+   - `MainSearchPage.tsx`
+   - `components/MainSearchSections.tsx`
+   - `components/ReportSearchSections.tsx` (EmptyState)
+   - `solvekdesignsystem-web/css/component/report-main.css`
+4. 한 번에 “전부 다시 짜줘” 하지 말고, **§12.4 단계 프롬프트** 순서로 돌린다.
+
+### 12.2 Claude에게 못 하게 할 것 (환각 방지)
+
+Claude가 자주 하는 실수 — **명시적으로 금지**한다.
+
+| 금지 | 이유 |
+| --- | --- |
+| CSS transition으로 framer-motion 대체 | §0.6 수치·시퀀스가 깨짐 |
+| sticky CTA를 `position: fixed; bottom`으로 “정리” | 레이아웃 계약 위반 (I-37) |
+| 체크 시 row 전체 padding | 요약/태그가 같이 밀림 (I-21) |
+| Empty를 Lottie/`lottie-react`로 교체 | PNG 109px 확정 (I-40) |
+| `scrollIntoView`로 포커스 스크롤 | headerOffset 52 수동 계산 필수 (I-36) |
+| “더 깔끔한” 클래스명/구조 리팩터 | DS CSS와 클래스 계약이 어긋남 |
+| 없는 API·파일을 추측해 생성 | 가이드 §8 지점만 교체 |
+| `solvekdesignsystem-web/CLAUDE.md` 무시/삭제 | DS 토큰·컴포넌트 규칙 유지 |
+
+### 12.3 이식 레포에 넣을 `CLAUDE.md` 조각 (복붙)
+
+아래를 이식 프로젝트의 `CLAUDE.md`(또는 `.claude/instructions`)에 **그대로** 넣는다.
+
+```md
+# 조사보고서 메인 검색 UI — Claude 규칙
+
+이 기능은 디자인 프로토타입을 **픽셀·인터랙션 동일**하게 이식하는 작업이다.
+창작/개선이 아니라 **복제 + API 연결**이다.
+
+## 읽을 문서 (순서 고정)
+1. `DEV_INTEGRATION_GUIDE.md` — 전체 계약 (§0.5 라이브러리, §0.6 인터랙션 I-01~I-52)
+2. `motionConfig.ts` — 모션 수치 단일 소스 (수정·인라인 하드코딩 금지)
+3. `MainSearchPage.tsx` + `components/MainSearchSections.tsx` + EmptyState
+4. `report-main.css` (디자인 시스템) — sticky/empty/toast/check
+
+## 필수 라이브러리
+- framer-motion ^12.42.2 (AnimatePresence, motion, useReducedMotion)
+- leaflet ^1.9.4 + leaflet.css
+- react ^18.3.1
+Empty 상태에는 lottie-react를 쓰지 않는다. PNG 아이콘만 사용.
+
+## 작업 원칙
+- 클래스명 `report-main-*` 유지
+- 선택 패널·채팅 CTA는 `.report-main-results` 안 sticky height:0 슬롯 유지
+- API는 data / v1Api / loading 지점만 교체
+- §0.6 스펙 수치 변경 금지
+- 응답 끝에 §11 검증 + 건드린 I-ID 목록을 체크리스트로 보고
+
+## 하지 말 것
+- framer-motion → CSS 재구현
+- fixed bottom CTA
+- scrollIntoView 포커스
+- Empty Lottie화
+- 임의 리팩터/이름 변경
+```
+
+### 12.4 Claude 단계별 프롬프트 (복붙)
+
+**Step 0 — 컨텍스트 고정 (매 새 대화 첫 메시지)**
+
+```
+역할: 조사보고서 메인 검색 UI 이식. 창작 금지, 프로토타입 복제 + API 연결만.
+
+반드시 읽고 따르기:
+@DEV_INTEGRATION_GUIDE.md
+특히 §0.5 라이브러리, §0.6 인터랙션 스펙, §10 Do/Don’t, §12 Claude 규칙.
+
+확인 질문 없이, 가이드와 충돌하는 “개선”은 하지 마.
+이해했으면 §1 체크리스트만 요약하고 Step 1을 기다려.
+```
+
+**Step 1 — 의존성·파일 배치**
+
+```
+§1 체크리스트 1~3만 수행해.
+- framer-motion, leaflet 버전을 package에 맞추고
+- report-search 폴더·css·image 경로를 가이드대로 연결해.
+끝나면 변경 파일 목록만 보고해. UI 리팩터 금지.
+```
+
+**Step 2 — 페이지 마운트**
+
+```
+MainSearchPage를 라우트/페이지에 연결해.
+onStartChat(ids)만 우리 챗 진입으로 연결.
+DOM 골격(§4)·클래스명은 가이드와 동일해야 해.
+```
+
+**Step 3 — API만 교체**
+
+```
+§8 API 교체 지점만 수정해.
+- 목록: reportData → 우리 검색 API (Report shape 유지)
+- 좌표: fetchReportsWithGeo → 우리 geo API
+- loading 1.4s 타이머 → 실제 pending
+모션/CSS/클래스/컴포넌트 구조는 건드리지 마.
+```
+
+**Step 4 — 인터랙션 검증 보고**
+
+```
+§0.6 I-01~I-52와 §11 시나리오를 기준으로
+구현이 가이드와 같은지 항목별 PASS/FAIL로 보고해.
+FAIL이면 가이드 수치로 되돌려 수정해. 새로운 모션 제안 금지.
+```
+
+### 12.5 한 방에 시킬 때 (짧은 통합 프롬프트)
+
+대화가 하나뿐일 때만 사용. 가능하면 §12.4 단계를 권장.
+
+```
+너는 조사보고서 메인 검색 UI를 이식한다. 창작·리팩터·모션 재구현 금지.
+
+단일 진실 소스:
+- DEV_INTEGRATION_GUIDE.md (§0.5, §0.6 I-01~I-52, §12)
+- MainSearchPage.tsx, MainSearchSections.tsx, ReportSearchSections.tsx, motionConfig.ts
+- solvekdesignsystem-web/css/component/report-main.css
+
+필수: framer-motion ^12.42.2, leaflet ^1.9.4, react ^18.3.1
+
+할 일:
+1) 폴더·CSS/image·엔트리 연결
+2) onStartChat만 우리 라우트로
+3) data/v1Api/loading만 API로 교체
+4) sticky CTA/체크/Empty PNG/포커스 스크롤 52px 유지
+
+끝나면 §11 + §0.6 ID별 PASS/FAIL 보고.
+```
+
+### 12.6 Claude Code 팁
+
+- 워크트리에서 `CLAUDE.md`(§12.3)를 먼저 두기
+- `@DEV_INTEGRATION_GUIDE.md`를 매 세션 첫 턴에 첨부
+- “모션이 어색한데 바꿔줘” 요청이 와도 Claude에게 **가이드 수치로만 맞추라**고 재지시
+- DS 토큰/버튼 등 공통 UI는 `solvekdesignsystem-web/CLAUDE.md`도 함께 참조
+- 긴 파일은 통째 재생성보다 **검색 후 최소 diff**를 요청 (“이 함수만 수정”)
+
+### 12.7 일반 AI용 짧은 템플릿 (Claude 외)
 
 ```
 너는 조사보고서 메인 검색 UI를 이식한다.
-단일 진실 소스:
-- solvek-react/src/features/report-search/DEV_INTEGRATION_GUIDE.md
-  (§0.5 라이브러리, §0.6 인터랙션 스펙 I-01~I-52 포함)
-- 구현 코드: MainSearchPage.tsx, MainSearchSections.tsx, ReportSearchSections.tsx, motionConfig.ts
-- 스타일: solvekdesignsystem-web/css/component/report-main.css
-
-필수 라이브러리:
-- framer-motion ^12.42.2 (모션 재구현 금지, motionConfig 유지)
-- leaflet ^1.9.4 + leaflet.css
-- react ^18.3.1
-
-규칙:
-1) 가이드 Do/Don’t·클래스·sticky·§0.6 수치를 변경하지 말 것
-2) API 교체는 data/v1Api/loading 지점만
-3) 끝나면 §11 시나리오 + §0.6 ID별로 인터랙션 유지 여부를 보고할 것
+단일 진실 소스: DEV_INTEGRATION_GUIDE.md (§0.5, §0.6, §10, §11)
+필수: framer-motion ^12.42.2, leaflet ^1.9.4
+규칙: 모션/클래스/sticky 재구현 금지. API는 data/v1Api/loading만.
+끝나면 §11 + I-ID PASS/FAIL 보고.
 ```
 
 ---
