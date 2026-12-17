@@ -24,6 +24,7 @@ export type V1Report = {
     ri?: string[] | null;
   } | null;
   publication_year?: number;
+  publisher?: string | null;
 };
 
 type ReportsResponse = {

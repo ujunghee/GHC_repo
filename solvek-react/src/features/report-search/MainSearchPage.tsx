@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { EmptyState } from "./components/ReportSearchSections";
 import { AppliedFilters, ChatStartBar, FacetedFilters, MainHeader, MAX_SELECTED_REPORTS, ReportList, SearchSkeleton, HeroSearch, SelectedReportsPanel, SelectionLimitToast, SortSelect, type AppliedChip, type Filters } from "./components/MainSearchSections";
-import { V1MapEmbed } from "./components/V1MapEmbed";
+import { MapPageView } from "./components/MapPageView";
 import { fadeEase } from "./motionConfig";
 import { reportData } from "./data";
 
@@ -169,7 +169,7 @@ export function MainSearchPage({ onStartChat }: { onStartChat?: (ids: number[]) 
       <main className="report-main" ref={scrollRef}>
         <SelectionLimitToast open={limitToast} />
         <MainHeader view={view} showSearch={headerSearch} animate={searchMotion} query={query} onQueryChange={changeQuery} onSearch={runSearch} onHome={reset} onMap={() => { scrollRef.current?.scrollTo({ top: 0 }); setView("map"); }} />
-        {view === "map" ? <section className="report-main-map" aria-label="유적 지도"><V1MapEmbed /></section> : <AnimatePresence mode="wait">
+        {view === "map" ? <section className="report-main-map" aria-label="유적 지도"><MapPageView onStartChat={onStartChat} /></section> : <AnimatePresence mode="wait">
           {loading ? <SearchSkeleton key="skeleton" /> : <motion.div key="content" initial={reducedMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={reducedMotion ? undefined : { opacity: 0 }} transition={contentFade}>
             <section className="report-main-hero" aria-label="조사보고서 검색">
               <h1>대화할 조사보고서를 선택하거나 찾아보세요</h1>

@@ -55,16 +55,16 @@
   filter: saturate(0.85) contrast(0.98) brightness(1.04);
 }
 
-.map-panel .leaflet-marker-icon,
+:where(.map-panel) .leaflet-marker-icon,
 .report-map-marker {
-  filter: drop-shadow(0 2px 3px rgba(26, 30, 35, 0.18));
-  transition: transform 160ms ease, filter 160ms ease;
+  filter: drop-shadow(0 3px 4px rgba(26, 30, 35, 0.38));
+  transition: translate 160ms ease, filter 160ms ease;
 }
 
-.map-panel .leaflet-marker-icon:hover,
+:where(.map-panel) .leaflet-marker-icon:hover,
 .report-map-marker:hover {
-  filter: drop-shadow(0 4px 8px rgba(26, 30, 35, 0.22));
-  transform: translateY(-0.2rem);
+  filter: drop-shadow(0 5px 8px rgba(26, 30, 35, 0.45));
+  translate: 0 -0.2rem;
 }
 
 .map-panel__marker-tooltip {

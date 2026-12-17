@@ -229,16 +229,18 @@ export function AppliedFilters({ chips, onRemove, onReset }: { chips: AppliedChi
   </>;
 }
 
-const SORT_OPTIONS = [
+export type SortOption = { value: string; label: string };
+
+const SORT_OPTIONS: SortOption[] = [
   { value: "newest", label: "최신순" },
   { value: "oldest", label: "오래된 순" },
   { value: "title", label: "가나다순" },
-] as const;
+];
 
-export function SortSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function SortSelect({ value, onChange, options = SORT_OPTIONS }: { value: string; onChange: (value: string) => void; options?: SortOption[] }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const label = SORT_OPTIONS.find(option => option.value === value)?.label ?? "최신순";
+  const label = options.find(option => option.value === value)?.label ?? options[0]?.label;
 
   useEffect(() => {
     if (!open) return;
@@ -262,7 +264,7 @@ export function SortSelect({ value, onChange }: { value: string; onChange: (valu
       <img src={searchAsset("sort-chevron.svg")} alt="" />
     </button>
     {open && <ul className="report-main-sort-menu" role="listbox" aria-label="보고서 정렬">
-      {SORT_OPTIONS.map(option => {
+      {options.map(option => {
         const selected = option.value === value;
         return <li key={option.value}>
           <button type="button" role="option" aria-selected={selected} className={selected ? "is-selected" : undefined} onClick={() => { onChange(option.value); setOpen(false); }}>
@@ -432,9 +434,9 @@ function placeScore(query: string, label: string) {
   return 1000 - target.indexOf(keyword) * 10 - Math.abs(target.length - keyword.length);
 }
 
-type AddressHit = { label: string; lat: number; lng: number };
+export type AddressHit = { label: string; lat: number; lng: number; detail?: string };
 
-function rankPlaces(query: string) {
+export function rankPlaces(query: string) {
   return nearbyPlaces
     .map(place => ({ ...place, score: placeScore(query, place.label) }))
     .filter(place => place.score > 0)
@@ -442,16 +444,17 @@ function rankPlaces(query: string) {
     .slice(0, 5);
 }
 
-async function searchNearbyAddresses(query: string, signal: AbortSignal): Promise<AddressHit[]> {
+export async function searchNearbyAddresses(query: string, signal: AbortSignal): Promise<AddressHit[]> {
   const params = new URLSearchParams({ format: "jsonv2", q: query, countrycodes: "kr", limit: "5", addressdetails: "1", "accept-language": "ko" });
   const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, { signal, headers: { "Accept-Language": "ko" } });
   if (!response.ok) return [];
   const data = (await response.json()) as Array<{ display_name?: string; lat?: string; lon?: string }>;
   const hits = data.flatMap(item => {
     if (!item.display_name || !item.lat || !item.lon) return [];
-    const label = item.display_name.split(",").map(part => part.trim()).filter(part => part && part !== "대한민국" && part !== "한국").slice(0, 3).reverse().join(" ");
+    const parts = item.display_name.split(",").map(part => part.trim()).filter(part => part && part !== "대한민국" && part !== "한국" && !/^\d{5}$/.test(part));
+    const label = parts.slice(0, 3).reverse().join(" ");
     if (placeScore(query, label) <= 0 && !compact(item.display_name).includes(compact(query))) return [];
-    return [{ label, lat: Number(item.lat), lng: Number(item.lon) }];
+    return [{ label, lat: Number(item.lat), lng: Number(item.lon), detail: [...parts].reverse().join(" ") }];
   });
   return hits.filter(hit => Number.isFinite(hit.lat) && Number.isFinite(hit.lng)).slice(0, 5);
 }
@@ -478,6 +481,9 @@ function RegionMapPreview({ center, zoom, regionLabels, lockView = false }: { ce
     const frame = window.requestAnimationFrame(() => map.invalidateSize());
     return () => {
       window.cancelAnimationFrame(frame);
+      // Leaflet finishes zoom animations on a 250ms timer that would touch the removed panes.
+      (map as L.Map & { _animatingZoom?: boolean })._animatingZoom = false;
+      map.stop();
       map.remove();
       mapRef.current = null;
       markersRef.current = null;
@@ -509,17 +515,14 @@ function RegionMapPreview({ center, zoom, regionLabels, lockView = false }: { ce
         if (!coord) return;
         const latLng: L.LatLngExpression = [coord.lat, coord.lng];
         bounds.push(latLng);
-        const marker = L.marker(latLng, {
-          icon: L.icon({
-            iconUrl: "./image/icon/default/report.svg",
-            iconSize: [24, 24],
-            iconAnchor: [12, 12],
-            popupAnchor: [0, -12],
-            className: "report-map-marker",
-          }),
+        const marker = L.circleMarker(latLng, {
+          radius: 5,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: "#1A76FF",
+          fillOpacity: 1,
           interactive: true,
-          keyboard: true,
-          title: report.title,
+          className: "report-main-map-dot",
         });
         marker.bindPopup(`<div class="report-main-map-popup-body">${escapeMapLabel(report.title)}</div>`, {
           className: "report-main-map-popup",
@@ -844,7 +847,7 @@ function highlightTokens(keyword: string, terms: string[] = []) {
   return [...new Set(tokens)];
 }
 
-function highlight(text: string, keyword: string, terms: string[] = []) {
+export function highlight(text: string, keyword: string, terms: string[] = []) {
   const tokens = highlightTokens(keyword, terms);
   if (!tokens.length) return text;
   const pattern = tokens.map(token => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
@@ -966,20 +969,20 @@ export function ReportList({ reports, selected, keyword, activeTerms = [], onTog
       >
         <button className="report-main-row" type="button" aria-pressed={isSelected} onClick={() => onToggle(report.id)}>
           <span className="report-main-row-body">
-            <span className="report-main-row-heading">
+            <span className="report-main-row-heading body2-sb-16">
               <span className="report-main-row-title">
                 <AnimatePresence initial={false}>
                   {selecting && <motion.span key="check" className="report-main-row-check" initial={motionOn ? { width: 0 } : false} animate={{ width: 32 }} exit={motionOn ? { width: 0, transition: listCheckSlot } : undefined} transition={motionOn ? listCheckSlot : { duration: 0 }} aria-hidden="true">
-                    <motion.span className="report-main-row-check-box" initial={motionOn ? { opacity: 0, scale: 0.55 } : false} animate={{ opacity: 1, scale: 1, backgroundColor: isSelected ? "#1A76FF" : "#CFD4DB" }} exit={motionOn ? { opacity: 0, scale: 0.75, transition: listCheckExit } : undefined} transition={motionOn ? { opacity: listCheckIn, scale: listCheckScaleIn, backgroundColor: listCheckToggle } : { duration: 0 }}>
-                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M17.0182 7.63635L9.20778 15.4909L6.54543 12.8135" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    <motion.span className="report-main-row-check-box" initial={motionOn ? { opacity: 0, scale: 0.55 } : false} animate={{ opacity: 1, scale: 1 }} exit={motionOn ? { opacity: 0, scale: 0.75, transition: listCheckExit } : undefined} transition={motionOn ? { opacity: listCheckIn, scale: listCheckScaleIn } : { duration: 0 }}>
+<input className="checkbox-basic checkbox-basic-md" type="checkbox" checked={isSelected} readOnly tabIndex={-1} />
                     </motion.span>
                   </motion.span>}
                 </AnimatePresence>
                 <span>{highlight(report.title, keyword, activeTerms)}</span>
               </span>
-              <time>{report.year}</time>
+              <time className="body3-r-14">{report.year}</time>
             </span>
-            <span className="report-main-summary">{highlight(report.summary, keyword, activeTerms)}</span>
+            <span className="report-main-summary body3-r-14">{highlight(report.summary, keyword, activeTerms)}</span>
           </span>
           <span className="meta-tag-list">
             {hasMapLink && <span className={mapTagActive ? "meta-tag meta-tag--active meta-tag--map" : "meta-tag meta-tag--map"}>

@@ -30,6 +30,9 @@ export function V1MapEmbed({ center = DEFAULT_CENTER, zoom = DEFAULT_ZOOM }: V1M
     const frame = window.requestAnimationFrame(() => map.invalidateSize());
     return () => {
       window.cancelAnimationFrame(frame);
+      // Leaflet finishes zoom animations on a 250ms timer that would touch the removed panes.
+      (map as L.Map & { _animatingZoom?: boolean })._animatingZoom = false;
+      map.stop();
       map.remove();
       mapRef.current = null;
       markersRef.current = null;
@@ -57,9 +60,9 @@ export function V1MapEmbed({ center = DEFAULT_CENTER, zoom = DEFAULT_ZOOM }: V1M
           L.marker(latLng, {
             icon: L.icon({
               iconUrl: "./image/icon/default/report.svg",
-              iconSize: [26, 26],
-              iconAnchor: [13, 13],
-              popupAnchor: [0, -13],
+              iconSize: [32, 40],
+              iconAnchor: [16, 35],
+              popupAnchor: [0, -35],
               className: "report-map-marker",
             }),
             keyboard: true,

@@ -239,9 +239,9 @@ export function MapPanel({
 
     const markerIcon = L.icon({
       iconUrl: MAP_PIN_ICON_URL,
-      iconSize: [26, 26],
-      iconAnchor: [13, 13],
-      tooltipAnchor: [0, -14],
+      iconSize: [32, 40],
+      iconAnchor: [16, 35],
+      tooltipAnchor: [0, -35],
       className: "report-map-marker",
     });
 
