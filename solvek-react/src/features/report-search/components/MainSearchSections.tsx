@@ -9,13 +9,14 @@ import { fetchReportsWithGeo, filterReportsByRegionLabels, VWORLD_BASE, type V1R
 export const MAX_SELECTED_REPORTS = 2;
 export const searchAsset = (name: string) => `./image/report-search/${name}`;
 
-export function StrokeLoader({ label = "불러오는 중", size = 20 }: { label?: string; size?: 20 | 24 | 32 }) {
-  const reducedMotion = useReducedMotion();
-  return <span className="report-main-loader" role="status" aria-live="polite" aria-label={label}>
-    <motion.img src={searchAsset("loading-02-stroke.svg")} alt="" width={size} height={size} animate={reducedMotion ? undefined : { rotate: 360 }} transition={reducedMotion ? undefined : { duration: 1.8, ease: "linear", repeat: Infinity }} />
+// iOS 스타일 활동 표시기: 12개 막대가 순서대로 옅어지며 한 바퀴 돈다.
+export function AppleSpinner({ label = "불러오는 중", size = 20 }: { label?: string; size?: number }) {
+  return <span className="apple-spinner" role="status" aria-live="polite" aria-label={label} style={{ width: size, height: size }}>
+    {Array.from({ length: 12 }, (_, index) => <i key={index} style={{ transform: `rotate(${index * 30}deg)`, animationDelay: `${-(12 - index) / 12}s` }} />)}
     <span className="blind">{label}</span>
   </span>;
 }
+
 
 function CollapsePanel({ open, id, className, children }: { open: boolean; id?: string; className: string; children: ReactNode }) {
   const reducedMotion = useReducedMotion();
@@ -95,6 +96,142 @@ export function HeroSearch({ raised, animate = true, query, onQueryChange, onSea
 
 export type Filters = { region: string[]; type: string[]; era: string[] };
 export type AppliedChip = { key: keyof Filters; value: string };
+
+// 본문(1280px 중앙 정렬)의 왼쪽 끝이 사이드 선(200px)에 닿기 시작하는 폭.
+const RECENT_OVERLAP_QUERY = "(max-width: 1727px)";
+
+export function RecentReportsSide({ reports, onPick, onRemove, onClear }: { reports: Report[]; onPick: (id: number) => void; onRemove: (id: number) => void; onClear: () => void }) {
+  const reducedMotion = useReducedMotion();
+  const [overlap, setOverlap] = useState(() => window.matchMedia(RECENT_OVERLAP_QUERY).matches);
+  const [collapsed, setCollapsed] = useState(overlap);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  useEffect(() => {
+    if (!confirmClear) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setConfirmClear(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [confirmClear]);
+
+  useEffect(() => {
+    const media = window.matchMedia(RECENT_OVERLAP_QUERY);
+    const sync = () => {
+      setOverlap(media.matches);
+      setCollapsed(media.matches);
+    };
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!overlap || collapsed) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest(".report-main-recent, .report-main-recent-tab, .report-map-permission")) return;
+      setCollapsed(true);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCollapsed(true);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [overlap, collapsed]);
+
+  if (!reports.length) return null;
+  const slide = reducedMotion ? { duration: 0 } : fadeEase;
+  return <>
+    <AnimatePresence>
+      {collapsed && <motion.button
+        key="recent-open"
+        type="button"
+        className="report-main-recent-tab"
+        aria-label="최근 기록 펼치기"
+        aria-expanded={false}
+        aria-controls="report-main-recent"
+        initial={reducedMotion ? false : { opacity: 0, x: -8 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={reducedMotion ? undefined : { opacity: 0, x: -8 }}
+        transition={slide}
+        onClick={() => setCollapsed(false)}
+      >
+        <img src={"./image/icon/generated/clock-icon.svg"} alt="" width={22} height={22} />
+        <img src={"./image/icon/generated/chevron-right-slate-700.svg"} alt="" width={24} height={24} />
+      </motion.button>}
+    </AnimatePresence>
+    <AnimatePresence>
+      {!collapsed && <motion.aside
+        key="recent-side"
+        id="report-main-recent"
+        className={`report-main-recent${overlap ? " is-overlay" : ""}`}
+        aria-label="최근 기록"
+        initial={reducedMotion ? false : { opacity: 0, x: -24 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={reducedMotion ? undefined : { opacity: 0, x: -24 }}
+        transition={slide}
+      >
+        <div className="report-main-recent-head">
+          <p className="report-main-recent-title body2-sb-16">최근 기록</p>
+          <button type="button" className="report-main-recent-clear body3-m-14" onClick={() => setConfirmClear(true)}>전체삭제</button>
+        </div>
+        <ul className="report-main-recent-list">
+          <AnimatePresence initial={false}>
+            {reports.map(report => <motion.li
+              key={report.id}
+              layout={!reducedMotion}
+              initial={reducedMotion ? false : { opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reducedMotion ? undefined : { opacity: 0 }}
+              transition={reducedMotion ? { duration: 0 } : fadeEase}
+            >
+              <button type="button" className="report-main-recent-name body3-r-14" title={report.title} onClick={() => {
+                onPick(report.id);
+                if (overlap) setCollapsed(true);
+              }}>{report.title}</button>
+              <button type="button" className="report-main-recent-remove" aria-label={`${report.title} 기록 삭제`} onClick={() => onRemove(report.id)}>
+                <img src={searchAsset("selected-remove.svg")} alt="" width={24} height={24} />
+              </button>
+            </motion.li>)}
+          </AnimatePresence>
+        </ul>
+        <button
+          type="button"
+          className="report-main-recent-edge"
+          aria-label="최근 기록 접기"
+          aria-expanded
+          aria-controls="report-main-recent"
+          onClick={() => setCollapsed(true)}
+        />
+      </motion.aside>}
+    </AnimatePresence>
+    <AnimatePresence>
+      {confirmClear && (
+        <motion.div
+          key="recent-clear-confirm"
+          className="report-map-permission"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-recent-clear-title"
+          initial={reducedMotion ? false : { opacity: 0, y: -12, x: "-50%" }}
+          animate={{ opacity: 1, y: 0, x: "-50%" }}
+          exit={reducedMotion ? undefined : { opacity: 0, y: -8, x: "-50%" }}
+          transition={reducedMotion ? { duration: 0 } : fadeEase}
+        >
+          <p id="report-recent-clear-title" className="body2-m-16">최근 기록을 모두 삭제하시겠습니까?</p>
+          <div className="report-map-permission-actions">
+            <button type="button" className="report-map-permission-no body2-m-16" onClick={() => setConfirmClear(false)}>취소</button>
+            <button type="button" className="report-map-permission-yes body2-m-16" onClick={() => { setConfirmClear(false); onClear(); }}>삭제</button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  </>;
+}
 
 export function SelectedReportsPanel({ reports, onRemove, onFocus }: { reports: Report[]; onRemove: (id: number) => void; onFocus?: (id: number) => void }) {
   const reducedMotion = useReducedMotion();
@@ -456,7 +593,16 @@ export async function searchNearbyAddresses(query: string, signal: AbortSignal):
     if (placeScore(query, label) <= 0 && !compact(item.display_name).includes(compact(query))) return [];
     return [{ label, lat: Number(item.lat), lng: Number(item.lon), detail: [...parts].reverse().join(" ") }];
   });
-  return hits.filter(hit => Number.isFinite(hit.lat) && Number.isFinite(hit.lng)).slice(0, 5);
+  const seen = new Set<string>();
+  return hits
+    .filter(hit => Number.isFinite(hit.lat) && Number.isFinite(hit.lng))
+    .filter(hit => {
+      const key = `${hit.label}-${hit.lat}-${hit.lng}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 5);
 }
 
 function RegionMapPreview({ center, zoom, regionLabels, lockView = false }: { center: [number, number]; zoom: number; regionLabels: string[]; lockView?: boolean }) {
@@ -784,7 +930,7 @@ export function FacetedFilters({ filters, onApply }: { filters: Filters; onApply
           <input aria-label="지역 입력" aria-expanded={showAddressPanel} aria-controls={`${listId}-address`} placeholder="지역 입력" value={drafts.region} autoComplete="off" onChange={event => { const value = event.target.value; setDrafts(current => ({ ...current, region: value })); setOpenLevel(current => ({ ...current, region: null })); if (!value.trim()) setSettledQuery(""); }} />
           <button type="submit" aria-label="지역 검색"><img src={searchAsset("filter-search.svg")} alt="" /></button>
           <FadePanel open={showAddressPanel} id={`${listId}-address`} className="report-main-address-panel">
-            <ul className="report-main-address-list" role="listbox" aria-label="주소 검색 결과">{addressHits.map(item => <li key={`${item.label}-${item.lat}`}><button type="button" role="option" onMouseDown={event => event.preventDefault()} onClick={() => { setDrafts(current => ({ ...current, region: item.label })); setSettledQuery(item.label); setPickedView({ center: [item.lat, item.lng], zoom: 15 }); togglePending("region", item.label); setAddressOpen(false); setAddressLoading(false); }}>{item.label}</button></li>)}</ul>
+            <ul className="report-main-address-list" role="listbox" aria-label="주소 검색 결과">{addressHits.map((item, itemIndex) => <li key={`${itemIndex}-${item.label}-${item.lat}`}><button type="button" role="option" onMouseDown={event => event.preventDefault()} onClick={() => { setDrafts(current => ({ ...current, region: item.label })); setSettledQuery(item.label); setPickedView({ center: [item.lat, item.lng], zoom: 15 }); togglePending("region", item.label); setAddressOpen(false); setAddressLoading(false); }}>{item.label}</button></li>)}</ul>
           </FadePanel>
         </form>
         <RegionMapPreview center={mapView.center} zoom={mapView.zoom} regionLabels={regionLabels} lockView={!!pickedView} />
@@ -997,7 +1143,7 @@ export function ReportList({ reports, selected, keyword, activeTerms = [], onTog
         </button>
       </motion.li>;
     })}</ul>
-    {(hasMore || loadingMore) && <div className="report-main-list-more" ref={sentinelRef}>{loadingMore ? <StrokeLoader label="보고서 더 불러오는 중" /> : <span className="blind">스크롤하여 더 보기</span>}</div>}
+    {(hasMore || loadingMore) && <div className="report-main-list-more" ref={sentinelRef}>{loadingMore ? <AppleSpinner label="보고서 더 불러오는 중" size={16} /> : <span className="blind">스크롤하여 더 보기</span>}</div>}
   </>;
 }
 

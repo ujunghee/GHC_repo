@@ -6,16 +6,21 @@ import { reportData } from "../data";
 import { reportDisplayNames } from "../reportDisplayNames";
 import { fadeEase, listCheckExit, listCheckIn, listCheckScaleIn, listCheckSlot, listCheckToggle } from "../motionConfig";
 import { fetchReportsWithGeo, VWORLD_BASE, type V1Report } from "../v1Api";
-import { highlight, MAX_SELECTED_REPORTS, rankPlaces, searchAsset, searchNearbyAddresses, SelectionLimitToast, SortSelect, StrokeLoader, type AddressHit, type SortOption } from "./MainSearchSections";
+import { AppleSpinner, highlight, MAX_SELECTED_REPORTS, rankPlaces, searchAsset, searchNearbyAddresses, SelectionLimitToast, SortSelect, type AddressHit, type SortOption } from "./MainSearchSections";
 
-const DEFAULT_CENTER: [number, number] = [35.825, 128.741];
+const DEFAULT_CENTER: [number, number] = [37.5665, 126.978];
 const DEFAULT_ZOOM = 12;
 const NEARBY_KM = 80;
+const WIDE_AREA_ZOOM = 8;
 const VWORLD_SATELLITE = "https://xdworld.vworld.kr/2d/Satellite/service/{z}/{x}/{y}.jpeg";
 const REPORT_ICON = "./image/icon/default/report.svg";
+const REPORT_ACTIVE_ICON = "./image/icon/default/report-active.svg";
 const REPORT_NOTE_ICON = "./image/icon/generated/sticky-note-text.svg";
 const LOCATION_PREF_KEY = "report-map-location-pref";
 const TOAST_MS = 2400;
+const ADDRESS_DEBOUNCE_MS = 200;
+const SUGGESTION_MAX = 5;
+const SUGGESTION_MIN_REPORTS = 3;
 const LOCATE_MIN_MS = 400;
 const LOCATE_TIMEOUT_MS = 4000;
 const MAP_SORT_OPTIONS: SortOption[] = [
@@ -29,8 +34,6 @@ type MapType = "general" | "satellite";
 type MapTool = "radius" | "distance" | null;
 type LocationPref = {
   allowed: boolean;
-  lat?: number;
-  lng?: number;
 };
 
 function readLocationPref(): LocationPref | null {
@@ -39,7 +42,7 @@ function readLocationPref(): LocationPref | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LocationPref;
     if (typeof parsed?.allowed !== "boolean") return null;
-    return parsed;
+    return { allowed: parsed.allowed };
   } catch {
     return null;
   }
@@ -47,7 +50,7 @@ function readLocationPref(): LocationPref | null {
 
 function writeLocationPref(pref: LocationPref) {
   try {
-    window.sessionStorage.setItem(LOCATION_PREF_KEY, JSON.stringify(pref));
+    window.sessionStorage.setItem(LOCATION_PREF_KEY, JSON.stringify({ allowed: pref.allowed }));
   } catch {
     // Ignore quota / private mode failures; modal may show again next visit.
   }
@@ -62,6 +65,9 @@ type NearbyReport = {
   summary: string;
   tags: string[];
   address?: string | null;
+  sido: string;
+  sigungu: string;
+  regionLabel: string;
   regionText: string;
   lat: number;
   lng: number;
@@ -78,12 +84,100 @@ function haversineKm(a: [number, number], b: [number, number]) {
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
-function locationLabelFrom(reports: NearbyReport[], fallback: string) {
-  const sample = reports[0];
-  if (!sample?.address) return fallback;
-  const parts = sample.address.replace(/\s+/g, " ").trim().split(" ");
-  if (parts.length >= 2) return `${parts[0]} ${parts[1]}`;
-  return sample.address;
+const SIDO_GROUPS: Array<{ canonical: string; aliases: string[] }> = [
+  { canonical: "서울특별시", aliases: ["서울특별시", "서울시", "서울"] },
+  { canonical: "부산광역시", aliases: ["부산광역시", "부산시", "부산"] },
+  { canonical: "대구광역시", aliases: ["대구광역시", "대구시", "대구"] },
+  { canonical: "인천광역시", aliases: ["인천광역시", "인천시", "인천"] },
+  { canonical: "광주광역시", aliases: ["광주광역시"] },
+  { canonical: "대전광역시", aliases: ["대전광역시", "대전시", "대전"] },
+  { canonical: "울산광역시", aliases: ["울산광역시", "울산시", "울산"] },
+  { canonical: "세종특별자치시", aliases: ["세종특별자치시", "세종시", "세종"] },
+  { canonical: "경기도", aliases: ["경기도", "경기"] },
+  { canonical: "강원특별자치도", aliases: ["강원특별자치도", "강원도", "강원"] },
+  { canonical: "충청북도", aliases: ["충청북도", "충북"] },
+  { canonical: "충청남도", aliases: ["충청남도", "충남"] },
+  { canonical: "전북특별자치도", aliases: ["전북특별자치도", "전라북도", "전북"] },
+  { canonical: "전라남도", aliases: ["전라남도", "전남", "전남광주통합특별시"] },
+  { canonical: "경상북도", aliases: ["경상북도", "경북"] },
+  { canonical: "경상남도", aliases: ["경상남도", "경남"] },
+  { canonical: "제주특별자치도", aliases: ["제주특별자치도", "제주도", "제주"] },
+];
+
+const METRO_SIDO_PATTERN = /(특별시|광역시|특별자치시)$/;
+const DISTRICT_TOKEN_PATTERN = /^[가-힣]{1,6}[시군구]$/;
+
+function canonicalSido(raw: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return SIDO_GROUPS.find(group => group.aliases.includes(trimmed))?.canonical ?? "";
+}
+
+// 주소에서 시·도와 시·군·구만 뽑는다. 도로명·건물명 같은 나머지 단어로는 지역을 거르지 않는다.
+function regionOf(address: string) {
+  const parts = address.trim().split(/\s+/).filter(Boolean);
+  let sido = parts[0] ? canonicalSido(parts[0]) : "";
+  if (!sido && parts[0] === "광주" && parts[1] && /구$/.test(parts[1])) sido = "광주광역시";
+  if (sido === "전라남도" && parts[0] === "광주광역시") sido = "광주광역시";
+  const rest = sido ? parts.slice(1, 4) : parts.slice(0, 2);
+  const district = rest.find(part => DISTRICT_TOKEN_PATTERN.test(part)) ?? "";
+  if (sido === "전라남도" && parts[0] === "전남광주통합특별시" && /구$/.test(district)) sido = "광주광역시";
+  return { sido, district, label: [sido, district].filter(Boolean).join(" ") };
+}
+
+type ReverseRegion = {
+  sido: string;
+  district: string;
+  label: string;
+};
+
+async function reverseGeocodeRegion(coord: [number, number], signal?: AbortSignal): Promise<ReverseRegion | null> {
+  const params = new URLSearchParams({
+    format: "jsonv2",
+    lat: String(coord[0]),
+    lon: String(coord[1]),
+    zoom: "14",
+    addressdetails: "1",
+    "accept-language": "ko",
+  });
+  try {
+    const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, {
+      signal,
+      headers: { "Accept-Language": "ko" },
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      display_name?: string;
+      address?: Record<string, string | undefined>;
+    };
+    const addr = data.address;
+    if (addr) {
+      const rawProvince = addr.province ?? addr.state ?? "";
+      const rawCity = addr.city ?? "";
+      const sido = rawProvince
+        ? canonicalSido(rawProvince) || rawProvince
+        : canonicalSido(rawCity) || canonicalSido(addr.county ?? "");
+      const districtCandidates = rawProvince
+        ? [addr.city, addr.county, addr.municipality, addr.borough]
+        : [addr.borough, addr.county, addr.city_district, addr.municipality];
+      const district = districtCandidates.find(value => value && value !== rawCity && DISTRICT_TOKEN_PATTERN.test(value)) ?? "";
+      const label = [sido, district].filter(Boolean).join(" ");
+      if (label) return { sido, district, label };
+    }
+    if (data.display_name) {
+      const reversed = data.display_name
+        .split(",")
+        .map(part => part.trim())
+        .filter(part => part && part !== "대한민국" && part !== "한국" && !/^\d{5}$/.test(part))
+        .reverse()
+        .join(" ");
+      const parsed = regionOf(reversed);
+      if (parsed.label) return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function toRanked(items: V1Report[], center: [number, number]): NearbyReport[] {
@@ -94,6 +188,13 @@ function toRanked(items: V1Report[], center: [number, number]): NearbyReport[] {
       const coord = item.rep_coord!;
       const catalog = catalogBySource.get(item.id);
       const distanceKm = haversineKm(center, [coord.lat, coord.lng]);
+      const fromAddr = item.address ? regionOf(item.address) : { sido: "", district: "", label: "" };
+      const rawSido = fromAddr.sido || canonicalSido(item.region?.sido ?? "") || (item.region?.sido ?? "");
+      const sigungu = fromAddr.district || (item.region?.sigungu?.trim().split(/\s+/).find(part => DISTRICT_TOKEN_PATTERN.test(part)) ?? "");
+      const sido = (item.region?.sido === "전남광주통합특별시" || item.address?.startsWith("전남광주통합특별시")) && /구$/.test(sigungu)
+        ? "광주광역시"
+        : rawSido;
+      const regionLabel = [sido, sigungu].filter(Boolean).join(" ");
       return {
         id: item.id,
         catalogId: catalog?.id,
@@ -104,6 +205,9 @@ function toRanked(items: V1Report[], center: [number, number]): NearbyReport[] {
         summary: catalog?.summary ?? item.address ?? "해당 보고서에 대한 부가 설명",
         tags: catalog?.tags?.slice(0, 3) ?? (item.region_labels ?? []).slice(0, 3),
         address: item.address,
+        sido,
+        sigungu,
+        regionLabel,
         regionText: [
           item.address,
           item.region_label,
@@ -132,16 +236,6 @@ function sortReports(list: NearbyReport[], sort: string) {
   return next;
 }
 
-const SIDO_PATTERN = /(특별시|광역시|특별자치시|특별자치도|도)$/;
-
-// 주소에서 시·도와 시·군·구만 뽑는다. 도로명·건물명 같은 나머지 단어로는 지역을 거르지 않는다.
-function regionOf(address: string) {
-  const parts = address.trim().split(/\s+/).filter(Boolean);
-  const sido = parts[0] && SIDO_PATTERN.test(parts[0]) ? parts[0] : "";
-  const district = parts.slice(sido ? 1 : 0, sido ? 3 : 2).find(part => /^[가-힣]{1,6}[시군구]$/.test(part)) ?? "";
-  return { sido, district, label: [sido, district].filter(Boolean).join(" ") };
-}
-
 function regionKeys(name: string) {
   const short = name.match(/^(.{2,}?)(특별자치시|특별자치도|광역시|특별시|시|군|도)$/)?.[1];
   return short ? [name, short] : [name];
@@ -149,10 +243,17 @@ function regionKeys(name: string) {
 
 function inRegion(report: NearbyReport, region: string) {
   const { sido, district } = regionOf(region);
-  const hay = report.regionText.replace(/\s+/g, " ");
-  if (district) return regionKeys(district).some(key => hay.includes(key));
-  if (sido) return regionKeys(sido).some(key => hay.includes(key));
-  return false;
+  const hay = ` ${report.regionText.replace(/\s+/g, " ")} `;
+  if (sido && report.sido && report.sido !== sido) return false;
+  if (sido && !report.sido) {
+    const aliases = SIDO_GROUPS.find(group => group.canonical === sido)?.aliases ?? [sido];
+    if (!aliases.some(alias => hay.includes(alias))) return false;
+  }
+  if (district) {
+    if (report.sigungu === district) return true;
+    return regionKeys(district).some(key => new RegExp(`(^|[\\s·,(])${key}`).test(hay));
+  }
+  return Boolean(sido);
 }
 
 // 공백·괄호·가운뎃점·물결 같은 기호 차이와 무관하게 비교하기 위해 글자/숫자만 남긴다.
@@ -161,6 +262,12 @@ const norm = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "
 function matchesReport(report: NearbyReport, rawQuery: string, includeAddress = true) {
   const compactQuery = norm(rawQuery);
   if (!compactQuery) return false;
+  // 한 글자 검색은 "보고서"의 "서"처럼 흔한 글자가 거의 모든 보고서에 걸리므로 단어의 첫 글자만 비교한다.
+  if (Array.from(compactQuery).length === 1) {
+    const words = [report.displayTitle, report.title, ...(includeAddress ? [report.address ?? ""] : [])]
+      .flatMap(field => field.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+    return words.some(word => word.startsWith(compactQuery));
+  }
   const fields = [report.displayTitle, report.title, ...(includeAddress ? [report.address ?? ""] : [])].map(norm);
   if (fields.some(field => field.includes(compactQuery))) return true;
   const tokens = rawQuery.trim().split(/\s+/).map(norm).filter(Boolean);
@@ -173,7 +280,8 @@ function highlightLoose(text: string, rawQuery: string) {
   if (!compactQuery) return text;
   const tokens = rawQuery.trim().split(/\s+/).map(norm).filter(Boolean).sort((a, b) => b.length - a.length);
   const gap = "[^\\p{L}\\p{N}]*";
-  const pattern = [compactQuery, ...tokens].map(term => [...term].join(gap)).join("|");
+  const wordStart = Array.from(compactQuery).length === 1 ? "(?<![\\p{L}\\p{N}])" : "";
+  const pattern = [compactQuery, ...tokens].map(term => wordStart + [...term].join(gap)).join("|");
   const regex = new RegExp(pattern, "giu");
   const nodes: Array<string | JSX.Element> = [];
   let last = 0;
@@ -233,23 +341,35 @@ function createPopupContent(report: NearbyReport, onChat: () => void) {
   return root;
 }
 
-function MapReportCard({ report, keyword, selected, selecting, motionOn, onToggle }: { report: NearbyReport; keyword: string; selected: boolean; selecting: boolean; motionOn: boolean; onToggle: () => void }) {
-  return <button type="button" className={`report-map-card${selected ? " is-selected" : ""}`} aria-pressed={selected} onClick={onToggle}>
-    <span className="report-map-card-head">
-      <AnimatePresence initial={false}>
-        {selecting && <motion.span key="check" className="report-main-row-check report-map-card-check" initial={motionOn ? { width: 0 } : false} animate={{ width: 28 }} exit={motionOn ? { width: 0, transition: listCheckSlot } : undefined} transition={motionOn ? listCheckSlot : { duration: 0 }} aria-hidden="true">
-          <motion.span className="report-map-card-check-box" initial={motionOn ? { opacity: 0, scale: 0.55 } : false} animate={{ opacity: 1, scale: 1 }} exit={motionOn ? { opacity: 0, scale: 0.75, transition: listCheckExit } : undefined} transition={motionOn ? { opacity: listCheckIn, scale: listCheckScaleIn } : { duration: 0 }}>
-            <img src={searchAsset("list-check-inactive-m.svg")} alt="" width="20" height="20" />
-            <motion.img src={searchAsset("list-check-active-m.svg")} alt="" width="20" height="20" initial={false} animate={{ opacity: selected ? 1 : 0 }} transition={motionOn ? listCheckToggle : { duration: 0 }} />
-          </motion.span>
-        </motion.span>}
-      </AnimatePresence>
+// 카드 본문을 누르면 해당 위치로 이동하고, 체크박스만 따로 눌러 선택한다.
+function MapReportCard({ report, keyword, selected, motionOn, onToggle, onLocate }: { report: NearbyReport; keyword: string; selected: boolean; motionOn: boolean; onToggle: () => void; onLocate: () => void }) {
+  return <div className={`report-map-card${selected ? " is-selected" : ""}`}>
+    <button type="button" className="report-map-card-check-btn" role="checkbox" aria-checked={selected} aria-label={`${report.displayTitle} 선택`} onClick={onToggle}>
+      <motion.span
+        className="report-map-card-check-box"
+        whileTap={motionOn ? { scale: 0.86 } : undefined}
+        animate={motionOn ? { scale: selected ? [1, 1.18, 0.94, 1] : 1 } : undefined}
+        transition={motionOn ? { duration: 0.28, ease: [0.22, 1, 0.36, 1] } : { duration: 0 }}
+      >
+        <img src={searchAsset("list-check-inactive-m.svg")} alt="" width="20" height="20" />
+        <motion.img
+          src={searchAsset("list-check-active-m.svg")}
+          alt=""
+          width="20"
+          height="20"
+          initial={false}
+          animate={{ opacity: selected ? 1 : 0, scale: selected ? 1 : 0.72 }}
+          transition={motionOn ? listCheckToggle : { duration: 0 }}
+        />
+      </motion.span>
+    </button>
+    <button type="button" className="report-map-card-main" onClick={onLocate}>
       <span className="report-map-card-title body2-sb-16">{highlightLoose(report.displayTitle, keyword)}</span>
-    </span>
-    <span className="report-map-card-full-title body3-r-14">{highlightLoose(report.title, keyword)}</span>
-    {(report.year || report.publisher) && <span className="report-map-card-meta body5-r-12">{[report.year, report.publisher].filter(Boolean).join(" · ")}</span>}
-    {report.tags.length > 0 && <span className="report-map-card-tags">{report.tags.map(tag => <span className="report-map-card-tag body3-sb-14" key={tag}>{tag}</span>)}</span>}
-  </button>;
+      <span className="report-map-card-full-title body3-r-14">{highlightLoose(report.title, keyword)}</span>
+      {(report.year || report.publisher) && <span className="report-map-card-meta body5-r-12">{[report.year, report.publisher].filter(Boolean).join(" · ")}</span>}
+      {report.tags.length > 0 && <span className="report-map-card-tags">{report.tags.map(tag => <span className="report-map-card-tag body3-sb-14" key={tag}>{tag}</span>)}</span>}
+    </button>
+  </div>;
 }
 
 export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => void }) {
@@ -277,6 +397,16 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   const [reports, setReports] = useState<NearbyReport[]>([]);
   const [appliedQuery, setAppliedQuery] = useState("");
   const [regionFilter, setRegionFilter] = useState("");
+  const [areaBounds, setAreaBounds] = useState<L.LatLngBounds | null>(null);
+  const [mapMoved, setMapMoved] = useState(false);
+  const [isWideZoom, setIsWideZoom] = useState(false);
+  const userMoveRef = useRef(false);
+  const ownRegionRef = useRef("");
+  const ownLocationNameRef = useRef("현재 위치 주변");
+  const hasUserLocationRef = useRef(false);
+  const areaNameTokenRef = useRef(0);
+  const areaAbortRef = useRef<AbortController | null>(null);
+  const [areaSearching, setAreaSearching] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [sort, setSort] = useState("relevance");
   const [limitToast, setLimitToast] = useState(false);
@@ -285,6 +415,8 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   const [addressOpen, setAddressOpen] = useState(false);
   const [pickedAddress, setPickedAddress] = useState("");
   const [locating, setLocating] = useState(false);
+  const [addressLoading, setAddressLoading] = useState(false);
+  const addressCacheRef = useRef(new Map<string, AddressHit[]>());
   const locateTokenRef = useRef(0);
 
   useEffect(() => {
@@ -293,18 +425,29 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       setAddressHits([]);
       return;
     }
+    const cached = addressCacheRef.current.get(keyword);
+    if (cached) {
+      setAddressHits(cached);
+      setAddressLoading(false);
+      return;
+    }
     const localHits = rankPlaces(keyword);
     setAddressHits(localHits);
+    setAddressLoading(true);
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const remoteHits = await searchNearbyAddresses(keyword, controller.signal);
-        if (!remoteHits.length) return;
-        setAddressHits(remoteHits);
+        if (remoteHits.length) {
+          addressCacheRef.current.set(keyword, remoteHits);
+          setAddressHits(remoteHits);
+        }
       } catch {
+        if (controller.signal.aborted) return;
         // Keep local suggestions when the geocoder is unavailable.
       }
-    }, 300);
+      setAddressLoading(false);
+    }, ADDRESS_DEBOUNCE_MS);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
@@ -313,12 +456,18 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
 
   const keywordTrimmed = query.trim();
   const hasSearchQuery = keywordTrimmed.length > 0 && keywordTrimmed !== pickedAddress;
-  const reportHits = useMemo(
+  const rankedReportHits = useMemo(
     () => (hasSearchQuery ? rankReportHits(reports, keywordTrimmed) : []),
     [hasSearchQuery, reports, keywordTrimmed],
   );
-  const showSuggestions = addressOpen && hasSearchQuery && (reportHits.length > 0 || addressHits.length > 0);
-  const optionCount = reportHits.length + addressHits.length;
+  // 드롭다운은 보고서·주소를 합쳐 최대 5개만 보여준다. 한쪽이 모자라면 남는 자리는 다른 쪽이 채운다.
+  const { reportHits, addressOptions } = useMemo(() => {
+    const reportCount = Math.min(rankedReportHits.length, Math.max(SUGGESTION_MIN_REPORTS, SUGGESTION_MAX - addressHits.length));
+    const addressCount = Math.min(addressHits.length, SUGGESTION_MAX - Math.min(rankedReportHits.length, reportCount));
+    return { reportHits: rankedReportHits.slice(0, reportCount), addressOptions: addressHits.slice(0, addressCount) };
+  }, [rankedReportHits, addressHits]);
+  const showSuggestions = addressOpen && hasSearchQuery && (reportHits.length > 0 || addressOptions.length > 0 || addressLoading);
+  const optionCount = reportHits.length + addressOptions.length;
   const [activeOption, setActiveOption] = useState(-1);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -333,7 +482,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
 
   const pickOption = (index: number) => {
     if (index < reportHits.length) pickReport(reportHits[index]);
-    else if (addressHits[index - reportHits.length]) pickAddress(addressHits[index - reportHits.length]);
+    else if (addressOptions[index - reportHits.length]) pickAddress(addressOptions[index - reportHits.length]);
   };
 
   const rerankFrom = (target: [number, number]) => {
@@ -344,7 +493,76 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     );
   };
 
+  // 지역 필터와 "이 지역 보고서 검색" 영역 필터는 동시에 걸지 않는다.
+  const applyRegion = (label: string) => {
+    setRegionFilter(label);
+    setAreaBounds(null);
+    setMapMoved(false);
+  };
+
+  const cancelAreaSearch = () => {
+    ++areaNameTokenRef.current;
+    areaAbortRef.current?.abort();
+    areaAbortRef.current = null;
+    setAreaSearching(false);
+  };
+
+  // 영역 검색의 데이터 조회 지점. 지금은 이미 받아 둔 전체 목록에서 걸러내지만,
+  // 보고서가 많아지면 이 함수만 서버의 영역(bbox) 조회 API 호출로 바꾸면 로딩 UI는 그대로 쓸 수 있다.
+  const fetchReportsInArea = async (bounds: L.LatLngBounds, signal: AbortSignal) => {
+    const items = await fetchReportsWithGeo(signal);
+    return items.filter(item => item.rep_coord && bounds.contains([item.rep_coord.lat, item.rep_coord.lng]));
+  };
+
+  const searchThisArea = async () => {
+    const map = mapRef.current;
+    if (!map || areaSearching) return;
+    const bounds = map.getBounds();
+    const mid = map.getCenter();
+    const zoom = map.getZoom();
+    const target: [number, number] = [mid.lat, mid.lng];
+    map.closePopup();
+
+    areaAbortRef.current?.abort();
+    const controller = new AbortController();
+    areaAbortRef.current = controller;
+    const nameToken = ++areaNameTokenRef.current;
+    setAreaSearching(true);
+
+    // 지역 이름 조회가 오래 걸려도 목록이 막히지 않도록 4초까지만 기다린다.
+    const nameController = new AbortController();
+    const nameTimer = window.setTimeout(() => nameController.abort(), 4000);
+    controller.signal.addEventListener("abort", () => nameController.abort(), { once: true });
+    try {
+      const [areaItems, resolved] = await Promise.all([
+        fetchReportsInArea(bounds, controller.signal),
+        zoom <= WIDE_AREA_ZOOM ? Promise.resolve(null) : reverseGeocodeRegion(target, nameController.signal),
+        new Promise<void>(resolve => window.setTimeout(resolve, LOCATE_MIN_MS)),
+      ]);
+      if (controller.signal.aborted || nameToken !== areaNameTokenRef.current) return;
+      const nearest = toRanked(areaItems, target)[0];
+      setRegionFilter("");
+      setAppliedQuery("");
+      setQuery("");
+      setPickedAddress("");
+      setAreaBounds(bounds);
+      setMapMoved(false);
+      rerankFrom(target);
+      setLocationName(zoom <= WIDE_AREA_ZOOM ? "지도 영역" : resolved?.label || nearest?.regionLabel || "지도 영역");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // 조회에 실패하면 버튼을 그대로 두어 다시 누를 수 있게 한다.
+    } finally {
+      window.clearTimeout(nameTimer);
+      if (areaAbortRef.current === controller) {
+        areaAbortRef.current = null;
+        setAreaSearching(false);
+      }
+    }
+  };
+
   const pickAddress = (hit: AddressHit) => {
+    cancelAreaSearch();
     setAskLocation(false);
     setLoading(false);
     setPickedAddress(hit.label);
@@ -352,7 +570,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     setAddressOpen(false);
     setAppliedQuery("");
     const region = regionOf(hit.detail && hit.detail !== hit.label ? hit.detail : hit.label);
-    setRegionFilter(region.label);
+    applyRegion(region.label);
     mapRef.current?.closePopup();
     setLocationName(region.label || hit.label);
     rerankFrom([hit.lat, hit.lng]);
@@ -397,6 +615,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     const map = mapRef.current;
     if (!map) return;
     map.off("moveend", moveEndRef.current ?? undefined);
+    userMoveRef.current = false;
     const arrive = () => whenTilesReady(token, onArrive);
     moveEndRef.current = arrive;
     const dist = map.getCenter().distanceTo(target);
@@ -409,7 +628,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     }
   };
 
-  const flyToReport = async (report: NearbyReport) => {
+  const flyToReport = async (report: NearbyReport, keepZoom = false) => {
     const map = mapRef.current;
     if (!map) return;
     const token = ++locateTokenRef.current;
@@ -417,7 +636,8 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     setLocating(true);
     const marker = await waitForMarker(report.id, token);
     if (token !== locateTokenRef.current) return;
-    moveMap([report.lat, report.lng], Math.max(map.getZoom(), DEFAULT_ZOOM), token, () => {
+    const targetZoom = keepZoom ? map.getZoom() : Math.max(map.getZoom(), DEFAULT_ZOOM);
+    moveMap([report.lat, report.lng], targetZoom, token, () => {
       setLocating(false);
       if (!marker) return;
       marker.openPopup();
@@ -431,29 +651,36 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   };
 
   const pickReport = (report: NearbyReport) => {
+    cancelAreaSearch();
     setAskLocation(false);
     setLoading(false);
     setPickedAddress(report.displayTitle);
     setQuery(report.displayTitle);
     setAddressOpen(false);
     setAppliedQuery("");
-    setRegionFilter("");
-    setLocationName(locationLabelFrom([report], report.displayTitle));
+    applyRegion(report.regionLabel);
+    setLocationName(report.regionLabel || report.displayTitle);
     rerankFrom([report.lat, report.lng]);
     flyToReport(report);
   };
 
   const shown = useMemo(() => {
     let list = regionFilter ? reports.filter(item => inRegion(item, regionFilter)) : reports;
+    if (areaBounds) list = list.filter(item => areaBounds.contains([item.lat, item.lng]));
     if (appliedQuery.trim()) list = list.filter(item => matchesReport(item, appliedQuery));
     return sortReports(list, sort);
-  }, [reports, appliedQuery, regionFilter, sort]);
+  }, [reports, appliedQuery, regionFilter, areaBounds, sort]);
 
+  // 검색어로 찾은 보고서가 화면 밖에 있으면 모두 보이도록 지도를 맞춘다. 이미 다 보이면 그대로 둔다.
   useEffect(() => {
-    markerByIdRef.current.forEach((marker, id) => {
-      marker.getElement()?.classList.toggle("is-selected", selected.includes(id));
-    });
-  }, [selected, reports]);
+    const map = mapRef.current;
+    if (!map || !appliedQuery.trim() || !shown.length) return;
+    const bounds = L.latLngBounds(shown.map(item => [item.lat, item.lng] as [number, number]));
+    if (map.getBounds().contains(bounds)) return;
+    userMoveRef.current = false;
+    if (reducedMotion) map.fitBounds(bounds, { padding: [64, 64], maxZoom: DEFAULT_ZOOM, animate: false });
+    else map.flyToBounds(bounds, { padding: [64, 64], maxZoom: DEFAULT_ZOOM, duration: 0.7 });
+  }, [appliedQuery]);
 
   useEffect(() => () => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -486,9 +713,29 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     tileRef.current = L.tileLayer(VWORLD_BASE, { maxZoom: 19, attribution: "© VWorld" }).addTo(map);
     markersRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
+    // 사용자가 직접 끌거나 확대·축소한 이동만 "이 지역 보고서 검색" 버튼을 띄운다. 코드로 옮긴 이동(flyTo 등)은 제외한다.
+    const markUserMove = () => { userMoveRef.current = true; };
+    const markPinch = (event: TouchEvent) => { if (event.touches.length > 1) markUserMove(); };
+    const container = map.getContainer();
+    map.on("dragstart", markUserMove);
+    container.addEventListener("wheel", markUserMove, { passive: true });
+    container.addEventListener("dblclick", markUserMove);
+    container.addEventListener("touchstart", markPinch, { passive: true });
+    map.on("zoomend", () => {
+      setIsWideZoom(map.getZoom() <= WIDE_AREA_ZOOM);
+    });
+    map.on("moveend", () => {
+      setIsWideZoom(map.getZoom() <= WIDE_AREA_ZOOM);
+      if (!userMoveRef.current) return;
+      userMoveRef.current = false;
+      setMapMoved(true);
+    });
     const frame = window.requestAnimationFrame(() => map.invalidateSize());
     restoreLocation();
     return () => {
+      container.removeEventListener("wheel", markUserMove);
+      container.removeEventListener("dblclick", markUserMove);
+      container.removeEventListener("touchstart", markPinch);
       window.cancelAnimationFrame(frame);
       loadAbortRef.current?.abort();
       loadAbortRef.current = null;
@@ -515,9 +762,12 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    window.requestAnimationFrame(() => map.invalidateSize());
-  }, [panelOpen]);
+    const canvas = canvasRef.current;
+    if (!map || !canvas || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => map.invalidateSize({ pan: false }));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
 
   const applyUserMarker = (next: [number, number]) => {
     const map = mapRef.current;
@@ -539,12 +789,18 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   const syncMarkers = (list: NearbyReport[]) => {
     const group = markersRef.current;
     if (!group) return;
-    group.clearLayers();
-    markerByIdRef.current.clear();
+    const nextIds = new Set(list.map(report => report.id));
+    markerByIdRef.current.forEach((marker, id) => {
+      if (!nextIds.has(id)) {
+        group.removeLayer(marker);
+        markerByIdRef.current.delete(id);
+      }
+    });
     list.forEach(report => {
+      if (markerByIdRef.current.has(report.id)) return;
       const marker = L.marker([report.lat, report.lng], {
         icon: L.divIcon({
-          html: `<span class="report-map-marker-pin"><img src="${REPORT_ICON}" alt="" width="32" height="40" /></span>`,
+          html: `<span class="report-map-marker-pin"><img class="report-map-marker-default" src="${REPORT_ICON}" alt="" width="32" height="40" /><img class="report-map-marker-active" src="${REPORT_ACTIVE_ICON}" alt="" width="32" height="40" /></span>`,
           iconSize: [32, 40],
           iconAnchor: [16, 35],
           popupAnchor: [0, -35],
@@ -573,34 +829,72 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     });
   };
 
-  const loadNearby = (nextCenter: [number, number], labelFallback: string) => {
+  // 지도에 표시되는 보고서 마커도 현재 활성 지역·검색 결과(shown)에만 맞춘다.
+  useEffect(() => {
+    if (askLocation || loading) {
+      syncMarkers([]);
+      return;
+    }
+    syncMarkers(shown);
+    markerByIdRef.current.forEach((marker, id) => {
+      marker.getElement()?.classList.toggle("is-selected", selected.includes(id));
+    });
+  }, [shown, askLocation, loading, selected]);
+
+  const loadNearby = (nextCenter: [number, number], labelFallback: string, focusOwnRegion = false) => {
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
     setLoading(true);
     setCenter(nextCenter);
-    applyUserMarker(nextCenter);
+    if (focusOwnRegion) {
+      hasUserLocationRef.current = true;
+      applyUserMarker(nextCenter);
+    }
+    userMoveRef.current = false;
     mapRef.current?.setView(nextCenter, DEFAULT_ZOOM, { animate: !reducedMotion });
 
-    fetchReportsWithGeo(controller.signal)
-      .then(items => {
+    Promise.all([
+      fetchReportsWithGeo(controller.signal),
+      focusOwnRegion ? reverseGeocodeRegion(nextCenter, controller.signal) : Promise.resolve(null),
+    ])
+      .then(([items, geoRegion]) => {
         if (controller.signal.aborted) return;
         const list = toRanked(items, nextCenter);
         setReports(list);
-        setLocationName(locationLabelFrom(list, labelFallback));
+        let ownRegion = "";
+        let displayLabel = labelFallback;
+        if (focusOwnRegion) {
+          const exactLabel = geoRegion?.label ?? "";
+          displayLabel = exactLabel || list[0]?.regionLabel || labelFallback;
+          // 실제 현재 위치(역지오코딩 시·군·구)를 우선하고, 특별시·광역시 내 해당 구에 보고서가 없을 때만 같은 시 전체로 넓힌다.
+          if (exactLabel && list.some(item => inRegion(item, exactLabel))) {
+            ownRegion = exactLabel;
+          } else if (geoRegion?.sido && METRO_SIDO_PATTERN.test(geoRegion.sido) && list.some(item => inRegion(item, geoRegion.sido))) {
+            ownRegion = geoRegion.sido;
+          } else {
+            ownRegion = exactLabel || (list[0]?.regionLabel ?? "");
+          }
+        }
+        ownRegionRef.current = ownRegion;
+        ownLocationNameRef.current = displayLabel;
+        cancelAreaSearch();
+        setLocationName(displayLabel);
+        applyRegion(ownRegion);
+        const regionList = ownRegion ? list.filter(item => inRegion(item, ownRegion)) : list;
         const map = mapRef.current;
         if (!map) return;
         const bounds = map.getBounds();
-        if (list.length && !list.some(item => bounds.contains([item.lat, item.lng]))) {
-          const closest = list.filter(item => item.distanceKm <= NEARBY_KM).slice(0, 5);
-          const targets = closest.length ? closest : list.slice(0, 3);
+        if (regionList.length && !regionList.some(item => bounds.contains([item.lat, item.lng]))) {
+          const closest = regionList.filter(item => item.distanceKm <= NEARBY_KM).slice(0, 5);
+          const targets = closest.length ? closest : regionList.slice(0, 3);
+          userMoveRef.current = false;
           map.fitBounds(L.latLngBounds([nextCenter, ...targets.map(item => [item.lat, item.lng] as [number, number])]), {
             padding: [48, 48],
             maxZoom: DEFAULT_ZOOM,
             animate: !reducedMotion,
           });
         }
-        syncMarkers(list);
       })
       .catch(error => {
         if (error instanceof DOMException && error.name === "AbortError") return;
@@ -611,30 +905,38 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       });
   };
 
-  const useDefaultLocation = (label = "기본 위치 주변") => {
+  const useDefaultLocation = (label = "전체 지역") => {
     writeLocationPref({ allowed: false });
-    loadNearby(DEFAULT_CENTER, label);
+    loadNearby(DEFAULT_CENTER, label, false);
   };
 
   const useCurrentLocation = (persistDecision: boolean) => {
     setAskLocation(false);
     setLoading(true);
     if (!navigator.geolocation) {
-      if (persistDecision) writeLocationPref({ allowed: true, lat: DEFAULT_CENTER[0], lng: DEFAULT_CENTER[1] });
-      loadNearby(DEFAULT_CENTER, "기본 위치 주변");
+      useDefaultLocation();
       return;
     }
+    const onLocated = (position: GeolocationPosition) => {
+      const next: [number, number] = [position.coords.latitude, position.coords.longitude];
+      if (persistDecision) writeLocationPref({ allowed: true });
+      loadNearby(next, "현재 위치 주변", true);
+    };
     navigator.geolocation.getCurrentPosition(
-      position => {
-        const next: [number, number] = [position.coords.latitude, position.coords.longitude];
-        if (persistDecision) writeLocationPref({ allowed: true, lat: next[0], lng: next[1] });
-        loadNearby(next, "현재 위치 주변");
+      onLocated,
+      error => {
+        if (error.code === error.PERMISSION_DENIED) {
+          useDefaultLocation();
+          return;
+        }
+        // 데스크톱에서 고정밀(GPS) 요청이 시간 초과될 때는 네트워크/Wi-Fi 위치로 한 번 더 시도한다.
+        navigator.geolocation.getCurrentPosition(
+          onLocated,
+          () => useDefaultLocation(),
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 },
+        );
       },
-      () => {
-        if (persistDecision) writeLocationPref({ allowed: true, lat: DEFAULT_CENTER[0], lng: DEFAULT_CENTER[1] });
-        loadNearby(DEFAULT_CENTER, "기본 위치 주변");
-      },
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 },
     );
   };
 
@@ -646,23 +948,17 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       fetchReportsWithGeo(controller.signal)
         .then(items => {
           if (controller.signal.aborted) return;
-          const list = toRanked(items, DEFAULT_CENTER);
-          setReports(list);
-          syncMarkers(list);
+          setReports(toRanked(items, DEFAULT_CENTER));
         })
         .catch(() => {});
       return;
     }
     setAskLocation(false);
-    if (pref.allowed && Number.isFinite(pref.lat) && Number.isFinite(pref.lng)) {
-      loadNearby([pref.lat as number, pref.lng as number], "현재 위치 주변");
-      return;
-    }
     if (pref.allowed) {
       useCurrentLocation(false);
       return;
     }
-    loadNearby(DEFAULT_CENTER, "기본 위치 주변");
+    loadNearby(DEFAULT_CENTER, "전체 지역", false);
   }
 
   const acceptLocation = () => useCurrentLocation(true);
@@ -673,6 +969,18 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   };
 
   const goToUser = () => {
+    if (!hasUserLocationRef.current) {
+      useCurrentLocation(true);
+      return;
+    }
+    cancelAreaSearch();
+    setAppliedQuery("");
+    setQuery("");
+    setPickedAddress("");
+    applyRegion(ownRegionRef.current);
+    setLocationName(ownLocationNameRef.current);
+    rerankFrom(center);
+    userMoveRef.current = false;
     mapRef.current?.setView(center, Math.max(mapRef.current.getZoom(), DEFAULT_ZOOM), { animate: !reducedMotion });
     applyUserMarker(center);
   };
@@ -682,12 +990,12 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       setSelected(current => current.filter(id => id !== report.id));
       return;
     }
-    if (appliedQuery.trim()) void flyToReport(report);
     if (selected.length >= MAX_SELECTED_REPORTS) {
       showLimitToast();
       return;
     }
     setSelected(current => [...current, report.id]);
+    void flyToReport(report, true);
   };
 
   return (
@@ -701,13 +1009,14 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
               event.preventDefault();
               const keyword = query.trim();
               if (!keyword || keyword === pickedAddress) return;
-              const matchesByName = reports.some(report => matchesReport(report, keyword, false));
-              if (!matchesByName && addressHits[0]) {
+              // Enter는 입력한 글자와 관련된 보고서를 리스트에 보여준다. 관련 보고서가 하나도 없을 때만 첫 주소로 이동한다.
+              const hasRelatedReport = reports.some(report => matchesReport(report, keyword));
+              if (!hasRelatedReport && addressHits[0]) {
                 pickAddress(addressHits[0]);
                 return;
               }
               setAppliedQuery(keyword);
-              setRegionFilter("");
+              applyRegion("");
               setAddressOpen(false);
               mapRef.current?.closePopup();
             }}
@@ -723,8 +1032,10 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
                 setQuery(event.target.value);
                 setAddressOpen(true);
                 if (!event.target.value.trim()) {
+                  cancelAreaSearch();
                   setAppliedQuery("");
-                  setRegionFilter("");
+                  applyRegion(ownRegionRef.current);
+                  setLocationName(ownLocationNameRef.current);
                 }
               }}
               onFocus={() => setAddressOpen(true)}
@@ -762,7 +1073,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
             />
             <button type="submit" aria-label="검색" disabled={locating} aria-busy={locating}>
               {locating
-                ? <StrokeLoader label="위치로 이동 중" size={20} />
+                ? <AppleSpinner label="위치로 이동 중" size={20} />
                 : <img src={searchAsset("map-search.svg")} alt="" width={30} height={30} />}
             </button>
           </form>
@@ -794,11 +1105,11 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
                   </li>
                 );
               })}
-              {addressHits.map((hit, hitIndex) => {
+              {addressOptions.map((hit, hitIndex) => {
                 const detail = hit.detail && hit.detail !== hit.label ? hit.detail : "";
                 const optionIndex = reportHits.length + hitIndex;
                 return (
-                  <li key={`addr-${hit.label}-${hit.lat}-${hit.lng}`}>
+                  <li key={`addr-${hitIndex}-${hit.label}-${hit.lat}-${hit.lng}`}>
                     <button
                       type="button"
                       id={`report-map-option-${optionIndex}`}
@@ -821,6 +1132,11 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
                   </li>
                 );
               })}
+              {addressLoading && (
+                <li className="report-map-address-loading" role="presentation">
+                  <AppleSpinner label="주소 찾는 중" size={20} />
+                </li>
+              )}
             </ul>
           )}
         </div>
@@ -829,7 +1145,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
           <p className="report-map-side-title body1-sb-18">{locationName || "00시 00동"}</p>
           <div className="report-map-side-count-row">
             <p className="report-map-side-count body3-m-14">
-              {appliedQuery ? "검색 결과" : regionFilter ? "지역 보고서" : "전체 보고서"} <strong className="body3-m-14">{loading ? "00" : shown.length}</strong> 건
+              {appliedQuery ? "검색 결과" : regionFilter || areaBounds ? "지역 보고서" : "전체 보고서"} <strong className="body3-m-14">{loading ? "00" : shown.length}</strong> 건
               {selected.length > 0 && <> · <strong className="body3-m-14">{selected.length}</strong> 건 선택 됨</>}
             </p>
             <SortSelect value={sort} onChange={setSort} options={MAP_SORT_OPTIONS} />
@@ -838,18 +1154,18 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
         <div className="report-map-side-body">
           {loading || askLocation ? (
             <div className="report-map-side-loading">
-              <StrokeLoader label="주변 보고서 불러오는 중" size={32} />
+              <AppleSpinner label="주변 보고서 불러오는 중" size={16} />
             </div>
           ) : shown.length ? (
             <ul className="report-map-list">
               {shown.map(report => (
-                <li key={report.id}>
-                  <MapReportCard report={report} keyword={appliedQuery} selected={selected.includes(report.id)} selecting={selected.length > 0} motionOn={!reducedMotion} onToggle={() => toggleReport(report)} />
+                <li key={report.id} data-report-id={report.id}>
+                  <MapReportCard report={report} keyword={appliedQuery} selected={selected.includes(report.id)} motionOn={!reducedMotion} onToggle={() => toggleReport(report)} onLocate={() => void flyToReport(report)} />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="report-map-side-empty body3-r-14">{appliedQuery ? `‘${appliedQuery}’ 검색 결과가 없어요.` : regionFilter ? "이 지역에는 보고서가 없어요." : "표시할 보고서가 없어요."}</p>
+            <p className="report-map-side-empty body3-r-14">{appliedQuery ? `‘${appliedQuery}’ 검색 결과가 없어요.` : regionFilter || areaBounds ? "이 지역에는 보고서가 없어요." : "표시할 보고서가 없어요."}</p>
           )}
         </div>
         <AnimatePresence>
@@ -880,11 +1196,31 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
                           transition={reducedMotion ? { duration: 0 } : fadeEase}
                         >
                           <div className="report-map-chat-item">
-                            <span className="report-map-chat-item-name">
+                            <button
+                              type="button"
+                              className="report-map-chat-item-name"
+                              aria-label={`${report.displayTitle} 위치로 이동`}
+                              onClick={() => {
+                                const inShown = shown.some(item => item.id === report.id);
+                                if (!inShown) {
+                                  cancelAreaSearch();
+                                  setAppliedQuery("");
+                                  setQuery("");
+                                  setPickedAddress("");
+                                  applyRegion(report.regionLabel || "");
+                                  if (report.regionLabel) setLocationName(report.regionLabel);
+                                }
+                                window.requestAnimationFrame(() => {
+                                  const row = document.querySelector<HTMLElement>(`.report-map-list li[data-report-id="${CSS.escape(report.id)}"]`);
+                                  row?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+                                });
+                                void flyToReport(report, inShown);
+                              }}
+                            >
                               <img src="./image/icon/default/document-1.svg" alt="" width={20} height={20} />
                               <span className="body3-m-14">{report.displayTitle}</span>
-                            </span>
-                            <button type="button" aria-label={`${report.displayTitle} 선택 해제`} onClick={() => toggleReport(report)}>
+                            </button>
+                            <button type="button" className="report-map-chat-item-remove" aria-label={`${report.displayTitle} 선택 해제`} onClick={() => toggleReport(report)}>
                               <img src={searchAsset("selected-remove.svg")} alt="" width={24} height={24} />
                             </button>
                           </div>
@@ -910,11 +1246,36 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
         aria-expanded={panelOpen}
         onClick={() => setPanelOpen(open => !open)}
       >
-        <img src={searchAsset("select-chevron.svg")} alt="" width={16} height={16} />
+        <img src={searchAsset("panel-chevron-right.svg")} alt="" width={24} height={24} />
       </button>
 
       <div className="report-map-viewport">
         <div ref={canvasRef} className="report-map-canvas" aria-label="유적 지도" />
+
+        <AnimatePresence>
+          {(mapMoved || areaSearching) && !askLocation && !loading && (
+            <motion.button
+              type="button"
+              className={`report-map-area-search shadow-xs body3-m-14${areaSearching ? " is-loading" : ""}`}
+              onClick={() => void searchThisArea()}
+              aria-disabled={areaSearching || undefined}
+              aria-busy={areaSearching || undefined}
+              aria-label={areaSearching ? (isWideZoom ? "전체 보고서 검색 중" : "이 지역 보고서 검색 중") : undefined}
+              initial={reducedMotion ? false : { opacity: 0, y: 8, x: "-50%" }}
+              animate={{ opacity: 1, y: 0, x: "-50%" }}
+              exit={reducedMotion ? undefined : { opacity: 0, y: 8, x: "-50%" }}
+              transition={reducedMotion ? { duration: 0 } : fadeEase}
+            >
+              {areaSearching ? (
+                <span className="report-map-area-search-loader">
+                  <AppleSpinner label={isWideZoom ? "전체 보고서 검색 중" : "이 지역 보고서 검색 중"} size={16} />
+                </span>
+              ) : (
+                <span>{isWideZoom ? "전체 보고서 검색" : "이 지역 보고서 검색"}</span>
+              )}
+            </motion.button>
+          )}
+        </AnimatePresence>
 
         <div className="report-map-type" role="group" aria-label="지도 유형">
           <button type="button" className={mapType === "general" ? "is-active" : undefined} onClick={() => setMapType("general")}>
@@ -977,10 +1338,10 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
           </div>
 
           <div className="map-control__group">
-            <button type="button" className="map-control__btn" aria-label="확대" onClick={() => mapRef.current?.zoomIn()}>
+            <button type="button" className="map-control__btn" aria-label="확대" onClick={() => { userMoveRef.current = true; mapRef.current?.zoomIn(); }}>
               <i className="plus-icon" aria-hidden="true" />
             </button>
-            <button type="button" className="map-control__btn" aria-label="축소" onClick={() => mapRef.current?.zoomOut()}>
+            <button type="button" className="map-control__btn" aria-label="축소" onClick={() => { userMoveRef.current = true; mapRef.current?.zoomOut(); }}>
               <i className="minus-icon" aria-hidden="true" />
             </button>
           </div>
