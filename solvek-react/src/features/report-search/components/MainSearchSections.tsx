@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { appliedBarEase, appliedChipIn, appliedChipOut, chatBarIn, chatBarOut, collapseEase, enterRise, enterRiseItem, fadeEase, listCheckExit, listCheckIn, listCheckScaleIn, listCheckSlot, listCheckToggle, searchSlide, selectedChipIn, selectedChipInDelay, selectedChipOut, selectedPanelIn, selectedPanelOut, selectedTitleIn, skeletonEnter, toastIn, toastOut } from "../motionConfig";
-import * as L from "leaflet";
 import type { Report } from "../types";
 import regionTreeData from "../region-tree.json";
-import { fetchReportsWithGeo, filterReportsByRegionLabels, VWORLD_BASE, type V1Report } from "../v1Api";
+import { fetchReportsWithGeo, filterReportsByRegionLabels, type V1Report } from "../v1Api";
+import { GeoBounds, KakaoMap, KakaoMarker, loadKakaoMaps, type LatLngTuple } from "../kakaoMap";
 
 export const MAX_SELECTED_REPORTS = 2;
 export const searchAsset = (name: string) => `./image/report-search/${name}`;
@@ -607,34 +607,33 @@ export async function searchNearbyAddresses(query: string, signal: AbortSignal):
 
 function RegionMapPreview({ center, zoom, regionLabels, lockView = false }: { center: [number, number]; zoom: number; regionLabels: string[]; lockView?: boolean }) {
   const canvasRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markersRef = useRef<L.LayerGroup | null>(null);
+  const mapRef = useRef<KakaoMap | null>(null);
+  const markersRef = useRef<KakaoMarker[]>([]);
   const [mapReady, setMapReady] = useState(0);
   const [reports, setReports] = useState<V1Report[]>([]);
 
   useEffect(() => {
     const el = canvasRef.current;
     if (!el || mapRef.current) return;
-    // HMR/StrictMode can leave a stale leaflet id on the same DOM node.
-    delete (el as HTMLElement & { _leaflet_id?: number })._leaflet_id;
-    const map = L.map(el, {
-      center, zoom, zoomControl: false, attributionControl: false,
-    });
-    L.tileLayer(VWORLD_BASE, { maxZoom: 19, attribution: "© VWorld" }).addTo(map);
-    markersRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
-    setMapReady(value => value + 1);
-    const frame = window.requestAnimationFrame(() => map.invalidateSize());
+    let cancelled = false;
+    loadKakaoMaps()
+      .then(kakao => {
+        const target = canvasRef.current;
+        if (cancelled || !target || mapRef.current) return;
+        mapRef.current = new KakaoMap(kakao, target, center, zoom);
+        setMapReady(value => value + 1);
+      })
+      .catch(() => {
+        // 미리보기는 지도를 못 불러와도 화면 레이아웃은 그대로 둔다.
+      });
     return () => {
-      window.cancelAnimationFrame(frame);
-      // Leaflet finishes zoom animations on a 250ms timer that would touch the removed panes.
-      (map as L.Map & { _animatingZoom?: boolean })._animatingZoom = false;
-      map.stop();
-      map.remove();
+      cancelled = true;
+      markersRef.current.forEach(marker => marker.remove());
+      markersRef.current = [];
+      mapRef.current?.remove();
       mapRef.current = null;
-      markersRef.current = null;
-      delete (el as HTMLElement & { _leaflet_id?: number })._leaflet_id;
     };
+    // 지도는 한 번만 만들고, 아래 effect가 center/zoom/보고서 변화를 반영한다.
   }, []);
 
   useEffect(() => {
@@ -649,69 +648,48 @@ function RegionMapPreview({ center, zoom, regionLabels, lockView = false }: { ce
 
   useEffect(() => {
     const map = mapRef.current;
-    const group = markersRef.current;
-    if (!map || !group || !mapReady) return;
+    if (!map || !mapReady) return;
     try {
       const visible = filterReportsByRegionLabels(reports, regionLabels);
       map.closePopup();
-      group.clearLayers();
-      const bounds: L.LatLngExpression[] = [];
+      markersRef.current.forEach(marker => marker.remove());
+      markersRef.current = [];
+      const points: LatLngTuple[] = [];
       visible.forEach(report => {
         const coord = report.rep_coord;
         if (!coord) return;
-        const latLng: L.LatLngExpression = [coord.lat, coord.lng];
-        bounds.push(latLng);
-        const marker = L.circleMarker(latLng, {
-          radius: 5,
-          color: "#ffffff",
-          weight: 2,
-          fillColor: "#1A76FF",
-          fillOpacity: 1,
-          interactive: true,
-          className: "report-main-map-dot",
-        });
-        marker.bindPopup(`<div class="report-main-map-popup-body">${escapeMapLabel(report.title)}</div>`, {
-          className: "report-main-map-popup",
-          closeButton: false,
-          offset: L.point(0, -4),
-          maxWidth: 220,
-          autoPan: true,
-          autoClose: true,
-          closeOnClick: true,
-        });
-        marker.on("click", event => {
-          L.DomEvent.stopPropagation(event);
-          marker.openPopup();
-        });
-        marker.addTo(group);
+        const position: LatLngTuple = [coord.lat, coord.lng];
+        points.push(position);
+        const marker = map.addMarker(position, "", { className: "report-main-map-dot", xAnchor: 0.5, yAnchor: 0.5 });
+        marker.bindPopup(buildPreviewPopup(report.title), { bubbleClass: "report-main-map-popup-bubble", offsetY: -10 });
+        markersRef.current.push(marker);
       });
       if (lockView) {
         map.setView(center, zoom, { animate: false });
         return;
       }
-      if (bounds.length > 1) {
-        map.fitBounds(L.latLngBounds(bounds), { padding: [28, 28], maxZoom: Math.max(zoom, 12) });
+      if (points.length > 1) {
+        map.fitBounds(GeoBounds.fromPoints(points), { padding: [28, 28], maxZoom: Math.max(zoom, 12) });
         return;
       }
-      if (bounds.length === 1) {
-        map.setView(bounds[0], Math.max(zoom, 13), { animate: false });
+      if (points.length === 1) {
+        map.setView(points[0], Math.max(zoom, 13), { animate: false });
         return;
       }
       map.setView(center, zoom, { animate: false });
     } catch {
-      // Ignore transient leaflet teardown races during HMR.
+      // 지도 준비 전후의 짧은 전환 중 생기는 오류는 무시한다.
     }
   }, [center, zoom, regionLabels, lockView, reports, mapReady]);
 
   return <div className="report-main-map-preview" aria-label="지역 지도"><div ref={canvasRef} className="report-main-map-canvas" /></div>;
 }
 
-function escapeMapLabel(value: string) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+function buildPreviewPopup(title: string) {
+  const body = document.createElement("div");
+  body.className = "report-main-map-popup-body";
+  body.textContent = title;
+  return body;
 }
 
 const cascadeLevels = (tree: FacetNode[], path: FacetNode[]) => {

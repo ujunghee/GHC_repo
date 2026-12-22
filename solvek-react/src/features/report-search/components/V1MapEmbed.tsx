@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import * as L from "leaflet";
-import { fetchReportsWithGeo, VWORLD_BASE, type V1Report } from "../v1Api";
+import { fetchReportsWithGeo, type V1Report } from "../v1Api";
+import { GeoBounds, KakaoMap, loadKakaoMaps, type LatLngTuple } from "../kakaoMap";
 
 const DEFAULT_CENTER: [number, number] = [36.36, 128];
 const DEFAULT_ZOOM = 8;
@@ -12,75 +12,70 @@ type V1MapEmbedProps = {
 
 export function V1MapEmbed({ center = DEFAULT_CENTER, zoom = DEFAULT_ZOOM }: V1MapEmbedProps) {
   const canvasRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markersRef = useRef<L.LayerGroup | null>(null);
+  const mapRef = useRef<KakaoMap | null>(null);
+  const markersRef = useRef<Array<{ remove: () => void }>>([]);
+  const [mapReady, setMapReady] = useState(false);
   const [status, setStatus] = useState("보고서 위치 불러오는 중…");
 
   useEffect(() => {
-    if (!canvasRef.current || mapRef.current) return;
-    const map = L.map(canvasRef.current, {
-      center,
-      zoom,
-      zoomControl: true,
-      attributionControl: false,
-    });
-    L.tileLayer(VWORLD_BASE, { maxZoom: 19, attribution: "© VWorld" }).addTo(map);
-    markersRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
-    const frame = window.requestAnimationFrame(() => map.invalidateSize());
+    const canvas = canvasRef.current;
+    if (!canvas || mapRef.current) return;
+    let cancelled = false;
+    loadKakaoMaps()
+      .then(kakao => {
+        const target = canvasRef.current;
+        if (cancelled || !target || mapRef.current) return;
+        mapRef.current = new KakaoMap(kakao, target, center, zoom);
+        setMapReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus("지도를 불러오지 못했습니다.");
+      });
     return () => {
-      window.cancelAnimationFrame(frame);
-      // Leaflet finishes zoom animations on a 250ms timer that would touch the removed panes.
-      (map as L.Map & { _animatingZoom?: boolean })._animatingZoom = false;
-      map.stop();
-      map.remove();
+      cancelled = true;
+      markersRef.current.forEach(marker => marker.remove());
+      markersRef.current = [];
+      mapRef.current?.remove();
       mapRef.current = null;
-      markersRef.current = null;
     };
+    // 지도는 한 번만 만들고, 아래 effect가 center/zoom 변화를 반영한다.
   }, []);
 
   useEffect(() => {
+    if (!mapReady) return;
     mapRef.current?.setView(center, zoom, { animate: false });
-  }, [center, zoom]);
+  }, [center, zoom, mapReady]);
 
   useEffect(() => {
+    if (!mapReady) return;
     const controller = new AbortController();
     fetchReportsWithGeo(controller.signal)
       .then((reports: V1Report[]) => {
-        const group = markersRef.current;
         const map = mapRef.current;
-        if (!group || !map) return;
-        group.clearLayers();
-        const bounds: L.LatLngExpression[] = [];
+        if (!map) return;
+        markersRef.current.forEach(marker => marker.remove());
+        markersRef.current = [];
+        const points: LatLngTuple[] = [];
         reports.forEach(report => {
           const coord = report.rep_coord;
           if (!coord) return;
-          const latLng: L.LatLngExpression = [coord.lat, coord.lng];
-          bounds.push(latLng);
-          L.marker(latLng, {
-            icon: L.icon({
-              iconUrl: "./image/icon/default/report.svg",
-              iconSize: [32, 40],
-              iconAnchor: [16, 35],
-              popupAnchor: [0, -35],
-              className: "report-map-marker",
-            }),
-            keyboard: true,
-            title: report.title,
-          })
-            .bindPopup(`<strong>${escapeHtml(report.title)}</strong>${report.address ? `<br/><span>${escapeHtml(report.address)}</span>` : ""}`)
-            .addTo(group);
+          const position: LatLngTuple = [coord.lat, coord.lng];
+          points.push(position);
+          const marker = map.addMarker(position, "", { className: "report-map-marker", xAnchor: 0.5, yAnchor: 0.875 });
+          marker.getElement().title = report.title;
+          marker.bindPopup(buildPopup(report));
+          markersRef.current.push(marker);
         });
         setStatus(`좌표 있는 보고서 ${reports.length}건`);
-        if (bounds.length > 1) map.fitBounds(L.latLngBounds(bounds), { padding: [40, 40], maxZoom: 12 });
-        else if (bounds.length === 1) map.setView(bounds[0], 11, { animate: false });
+        if (points.length > 1) map.fitBounds(GeoBounds.fromPoints(points), { padding: [40, 40], maxZoom: 12 });
+        else if (points.length === 1) map.setView(points[0], 11, { animate: false });
       })
       .catch(err => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setStatus("보고서 좌표를 불러오지 못했습니다.");
       });
     return () => controller.abort();
-  }, []);
+  }, [mapReady]);
 
   return (
     <div className="report-main-map-embed">
@@ -90,10 +85,16 @@ export function V1MapEmbed({ center = DEFAULT_CENTER, zoom = DEFAULT_ZOOM }: V1M
   );
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+function buildPopup(report: V1Report) {
+  const root = document.createElement("div");
+  root.className = "report-main-map-popup-body";
+  const title = document.createElement("strong");
+  title.textContent = report.title;
+  root.appendChild(title);
+  if (report.address) {
+    const address = document.createElement("span");
+    address.textContent = report.address;
+    root.appendChild(address);
+  }
+  return root;
 }

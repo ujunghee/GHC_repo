@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import * as L from "leaflet";
+import { GeoBounds, KakaoMap, KakaoMarker, loadKakaoMaps } from "../kakaoMap";
+import { MapMeasureOverlay } from "./MapMeasureOverlay";
 
 import { reportData } from "../data";
 import { reportDisplayNames } from "../reportDisplayNames";
 import { fadeEase, listCheckExit, listCheckIn, listCheckScaleIn, listCheckSlot, listCheckToggle } from "../motionConfig";
-import { fetchReportsWithGeo, VWORLD_BASE, type V1Report } from "../v1Api";
+import { fetchReportsWithGeo, type V1Report } from "../v1Api";
 import { AppleSpinner, highlight, MAX_SELECTED_REPORTS, rankPlaces, searchAsset, searchNearbyAddresses, SelectionLimitToast, SortSelect, type AddressHit, type SortOption } from "./MainSearchSections";
 
 const DEFAULT_CENTER: [number, number] = [37.5665, 126.978];
 const DEFAULT_ZOOM = 12;
 const NEARBY_KM = 80;
 const WIDE_AREA_ZOOM = 8;
-const VWORLD_SATELLITE = "https://xdworld.vworld.kr/2d/Satellite/service/{z}/{x}/{y}.jpeg";
 const REPORT_ICON = "./image/icon/default/report.svg";
 const REPORT_ACTIVE_ICON = "./image/icon/default/report-active.svg";
 const REPORT_NOTE_ICON = "./image/icon/generated/sticky-note-text.svg";
@@ -30,7 +30,7 @@ const MAP_SORT_OPTIONS: SortOption[] = [
   { value: "title", label: "가나다순" },
 ];
 
-type MapType = "general" | "satellite";
+type MapType = "general" | "soft" | "satellite";
 type MapTool = "radius" | "distance" | null;
 type LocationPref = {
   allowed: boolean;
@@ -317,28 +317,39 @@ function rankReportHits(list: NearbyReport[], rawQuery: string): NearbyReport[] 
     .map(entry => entry.report);
 }
 
-function createPopupContent(report: NearbyReport, onChat: () => void) {
+function createPopupContent(report: NearbyReport, selected: boolean, onToggle: () => void, onChat: () => void) {
   const root = document.createElement("div");
   root.className = "report-map-popup-body";
   const head = document.createElement("div");
   head.className = "report-map-popup-head";
+  const titleRow = document.createElement("div");
+  titleRow.className = "report-map-popup-title-row";
+  const check = document.createElement("button");
+  check.type = "button";
+  check.className = `report-map-popup-check${selected ? " is-selected" : ""}`;
+  check.setAttribute("role", "checkbox");
+  check.setAttribute("aria-checked", String(selected));
+  check.setAttribute("aria-label", `${report.displayTitle} 선택`);
+  check.innerHTML = `<img class="report-map-popup-check-inactive" src="${searchAsset("list-check-inactive-m.svg")}" alt="" width="20" height="20" /><img class="report-map-popup-check-active" src="${searchAsset("list-check-active-m.svg")}" alt="" width="20" height="20" />`;
+  check.addEventListener("click", event => {
+    event.stopPropagation();
+    onToggle();
+  });
   const title = document.createElement("strong");
-  title.className = "body2-sb-16";
-  title.textContent = report.displayTitle;
-  head.append(title);
-  if (report.title) {
-    const fullTitle = document.createElement("span");
-    fullTitle.className = "body3-r-14";
-    fullTitle.textContent = report.title;
-    head.append(fullTitle);
-  }
+  title.className = "body3-m-14";
+  title.textContent = report.title || report.displayTitle;
+  titleRow.append(check, title);
+  head.append(titleRow);
   const chat = document.createElement("button");
   chat.type = "button";
   chat.className = "report-map-popup-chat body3-m-14";
-  chat.innerHTML = `<span>채팅하기</span><img src="${searchAsset("arrow-right-sm.svg")}" alt="" width="24" height="24" />`;
-  chat.addEventListener("click", onChat);
+  chat.innerHTML = `<span>바로 채팅하기</span><img src="${searchAsset("arrow-right-sm.svg")}" alt="" width="24" height="24" />`;
+  chat.addEventListener("click", event => {
+    event.stopPropagation();
+    onChat();
+  });
   root.append(head, chat);
-  return root;
+  return { root, check };
 }
 
 // 카드 본문을 누르면 해당 위치로 이동하고, 체크박스만 따로 눌러 선택한다.
@@ -364,9 +375,8 @@ function MapReportCard({ report, keyword, selected, motionOn, onToggle, onLocate
       </motion.span>
     </button>
     <button type="button" className="report-map-card-main" onClick={onLocate}>
-      <span className="report-map-card-title body2-sb-16">{highlightLoose(report.displayTitle, keyword)}</span>
-      <span className="report-map-card-full-title body3-r-14">{highlightLoose(report.title, keyword)}</span>
-      {(report.year || report.publisher) && <span className="report-map-card-meta body5-r-12">{[report.year, report.publisher].filter(Boolean).join(" · ")}</span>}
+      <span className="report-map-card-title body2-m-16">{highlightLoose(report.title || report.displayTitle, keyword)}</span>
+      {(report.year || report.publisher) && <span className="report-map-card-meta body3-r-14">{[report.year, report.publisher].filter(Boolean).join(" · ")}</span>}
       {report.tags.length > 0 && <span className="report-map-card-tags">{report.tags.map(tag => <span className="report-map-card-tag body3-sb-14" key={tag}>{tag}</span>)}</span>}
     </button>
   </div>;
@@ -375,15 +385,15 @@ function MapReportCard({ report, keyword, selected, motionOn, onToggle, onLocate
 export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => void }) {
   const reducedMotion = useReducedMotion();
   const canvasRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markersRef = useRef<L.LayerGroup | null>(null);
-  const markerByIdRef = useRef(new Map<string, L.Marker>());
+  const mapRef = useRef<KakaoMap | null>(null);
+  const markerByIdRef = useRef(new Map<string, KakaoMarker>());
+  const popupCheckByIdRef = useRef(new Map<string, HTMLButtonElement>());
   const moveEndRef = useRef<(() => void) | null>(null);
   const startChatRef = useRef(onStartChat);
   startChatRef.current = onStartChat;
+  const toggleReportRef = useRef<((report: NearbyReport, shouldFly?: boolean) => void) | null>(null);
   const toastTimer = useRef<number | null>(null);
-  const userMarkerRef = useRef<L.CircleMarker | null>(null);
-  const tileRef = useRef<L.TileLayer | null>(null);
+  const userMarkerRef = useRef<KakaoMarker | null>(null);
   const loadAbortRef = useRef<AbortController | null>(null);
 
   const [panelOpen, setPanelOpen] = useState(true);
@@ -397,7 +407,9 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   const [reports, setReports] = useState<NearbyReport[]>([]);
   const [appliedQuery, setAppliedQuery] = useState("");
   const [regionFilter, setRegionFilter] = useState("");
-  const [areaBounds, setAreaBounds] = useState<L.LatLngBounds | null>(null);
+  const [areaBounds, setAreaBounds] = useState<GeoBounds | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState("");
   const [mapMoved, setMapMoved] = useState(false);
   const [isWideZoom, setIsWideZoom] = useState(false);
   const userMoveRef = useRef(false);
@@ -509,7 +521,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
 
   // 영역 검색의 데이터 조회 지점. 지금은 이미 받아 둔 전체 목록에서 걸러내지만,
   // 보고서가 많아지면 이 함수만 서버의 영역(bbox) 조회 API 호출로 바꾸면 로딩 UI는 그대로 쓸 수 있다.
-  const fetchReportsInArea = async (bounds: L.LatLngBounds, signal: AbortSignal) => {
+  const fetchReportsInArea = async (bounds: GeoBounds, signal: AbortSignal) => {
     const items = await fetchReportsWithGeo(signal);
     return items.filter(item => item.rep_coord && bounds.contains([item.rep_coord.lat, item.rep_coord.lng]));
   };
@@ -548,7 +560,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       setAreaBounds(bounds);
       setMapMoved(false);
       rerankFrom(target);
-      setLocationName(zoom <= WIDE_AREA_ZOOM ? "지도 영역" : resolved?.label || nearest?.regionLabel || "지도 영역");
+      setLocationName(zoom <= WIDE_AREA_ZOOM ? "대한민국" : resolved?.label || nearest?.regionLabel || "지도 영역");
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       // 조회에 실패하면 버튼을 그대로 두어 다시 누를 수 있게 한다.
@@ -582,7 +594,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     }, LOCATE_MIN_MS);
   };
 
-  const waitForMarker = (id: string, token: number) => new Promise<L.Marker | null>(resolve => {
+  const waitForMarker = (id: string, token: number) => new Promise<KakaoMarker | null>(resolve => {
     const startedAt = performance.now();
     const check = () => {
       if (token !== locateTokenRef.current) return resolve(null);
@@ -596,19 +608,9 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     check();
   });
 
+  // 카카오맵은 이동이 끝나면(idle) 타일 로딩도 끝난 뒤에 알려주므로 별도 타일 대기가 필요 없다.
   const whenTilesReady = (token: number, done: () => void) => {
-    const tile = tileRef.current as (L.TileLayer & { isLoading?: () => boolean }) | null;
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      tile?.off("load", finish);
-      window.clearTimeout(timer);
-      if (token === locateTokenRef.current) done();
-    };
-    const timer = window.setTimeout(finish, LOCATE_TIMEOUT_MS);
-    if (!tile || !tile.isLoading?.()) finish();
-    else tile.once("load", finish);
+    if (token === locateTokenRef.current) done();
   };
 
   const moveMap = (target: [number, number], zoom: number, token: number, onArrive: () => void) => {
@@ -671,12 +673,11 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     return sortReports(list, sort);
   }, [reports, appliedQuery, regionFilter, areaBounds, sort]);
 
-  // 검색어로 찾은 보고서가 화면 밖에 있으면 모두 보이도록 지도를 맞춘다. 이미 다 보이면 그대로 둔다.
+  // 검색어로 찾은 보고서가 모두 한눈에 보이도록 지도를 맞춘다.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !appliedQuery.trim() || !shown.length) return;
-    const bounds = L.latLngBounds(shown.map(item => [item.lat, item.lng] as [number, number]));
-    if (map.getBounds().contains(bounds)) return;
+    const bounds = GeoBounds.fromPoints(shown.map(item => [item.lat, item.lng] as [number, number]));
     userMoveRef.current = false;
     if (reducedMotion) map.fitBounds(bounds, { padding: [64, 64], maxZoom: DEFAULT_ZOOM, animate: false });
     else map.flyToBounds(bounds, { padding: [64, 64], maxZoom: DEFAULT_ZOOM, duration: 0.7 });
@@ -703,71 +704,64 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   };
 
   useEffect(() => {
-    if (!canvasRef.current || mapRef.current) return;
-    const map = L.map(canvasRef.current, {
-      center: DEFAULT_CENTER,
-      zoom: DEFAULT_ZOOM,
-      zoomControl: false,
-      attributionControl: false,
-    });
-    tileRef.current = L.tileLayer(VWORLD_BASE, { maxZoom: 19, attribution: "© VWorld" }).addTo(map);
-    markersRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
-    // 사용자가 직접 끌거나 확대·축소한 이동만 "이 지역 보고서 검색" 버튼을 띄운다. 코드로 옮긴 이동(flyTo 등)은 제외한다.
-    const markUserMove = () => { userMoveRef.current = true; };
-    const markPinch = (event: TouchEvent) => { if (event.touches.length > 1) markUserMove(); };
-    const container = map.getContainer();
-    map.on("dragstart", markUserMove);
-    container.addEventListener("wheel", markUserMove, { passive: true });
-    container.addEventListener("dblclick", markUserMove);
-    container.addEventListener("touchstart", markPinch, { passive: true });
-    map.on("zoomend", () => {
-      setIsWideZoom(map.getZoom() <= WIDE_AREA_ZOOM);
-    });
-    map.on("moveend", () => {
-      setIsWideZoom(map.getZoom() <= WIDE_AREA_ZOOM);
-      if (!userMoveRef.current) return;
-      userMoveRef.current = false;
-      setMapMoved(true);
-    });
-    const frame = window.requestAnimationFrame(() => map.invalidateSize());
-    restoreLocation();
+    const canvas = canvasRef.current;
+    if (!canvas || mapRef.current) return;
+    let cancelled = false;
+    let teardown: (() => void) | null = null;
+    loadKakaoMaps()
+      .then(kakao => {
+        const target = canvasRef.current;
+        if (cancelled || !target || mapRef.current) return;
+        const map = new KakaoMap(kakao, target, DEFAULT_CENTER, DEFAULT_ZOOM);
+        mapRef.current = map;
+        // 사용자가 직접 끌거나 확대·축소한 이동만 "이 지역 보고서 검색" 버튼을 띄운다. 코드로 옮긴 이동(flyTo 등)은 제외한다.
+        const markUserMove = () => { userMoveRef.current = true; };
+        const markPinch = (event: TouchEvent) => { if (event.touches.length > 1) markUserMove(); };
+        const container = map.getContainer();
+        map.on("dragstart", markUserMove);
+        container.addEventListener("wheel", markUserMove, { passive: true });
+        container.addEventListener("dblclick", markUserMove);
+        container.addEventListener("touchstart", markPinch, { passive: true });
+        map.on("zoomend", () => {
+          setIsWideZoom(map.getZoom() <= WIDE_AREA_ZOOM);
+        });
+        map.on("moveend", () => {
+          setIsWideZoom(map.getZoom() <= WIDE_AREA_ZOOM);
+          if (!userMoveRef.current) return;
+          userMoveRef.current = false;
+          setMapMoved(true);
+        });
+        const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => map.invalidateSize());
+        observer?.observe(target);
+        setMapReady(true);
+        restoreLocation();
+        teardown = () => {
+          observer?.disconnect();
+          container.removeEventListener("wheel", markUserMove);
+          container.removeEventListener("dblclick", markUserMove);
+          container.removeEventListener("touchstart", markPinch);
+          loadAbortRef.current?.abort();
+          loadAbortRef.current = null;
+          map.remove();
+          mapRef.current = null;
+          userMarkerRef.current = null;
+          markerByIdRef.current.clear();
+        };
+      })
+      .catch(error => {
+        if (cancelled) return;
+        setMapError(error instanceof Error ? error.message : "지도를 불러오지 못했어요.");
+      });
     return () => {
-      container.removeEventListener("wheel", markUserMove);
-      container.removeEventListener("dblclick", markUserMove);
-      container.removeEventListener("touchstart", markPinch);
-      window.cancelAnimationFrame(frame);
-      loadAbortRef.current?.abort();
-      loadAbortRef.current = null;
-      // Leaflet finishes zoom animations on a 250ms timer that would touch the removed panes.
-      (map as L.Map & { _animatingZoom?: boolean })._animatingZoom = false;
-      map.stop();
-      map.remove();
-      mapRef.current = null;
-      markersRef.current = null;
-      userMarkerRef.current = null;
-      tileRef.current = null;
+      cancelled = true;
+      teardown?.();
     };
   }, []);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !tileRef.current) return;
-    map.removeLayer(tileRef.current);
-    tileRef.current = L.tileLayer(mapType === "satellite" ? VWORLD_SATELLITE : VWORLD_BASE, {
-      maxZoom: 19,
-      attribution: "© VWorld",
-    }).addTo(map);
-  }, [mapType]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    const canvas = canvasRef.current;
-    if (!map || !canvas || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => map.invalidateSize({ pan: false }));
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, []);
+    if (!mapReady || !mapRef.current) return;
+    mapRef.current.setMapType(mapType);
+  }, [mapType, mapReady]);
 
   const applyUserMarker = (next: [number, number]) => {
     const map = mapRef.current;
@@ -776,70 +770,76 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       userMarkerRef.current.setLatLng(next);
       return;
     }
-    userMarkerRef.current = L.circleMarker(next, {
-      radius: 8,
-      color: "#ffffff",
-      weight: 3,
-      fillColor: "#1A76FF",
-      fillOpacity: 1,
+    userMarkerRef.current = map.addMarker(next, "", {
       className: "report-map-user-marker",
-    }).addTo(map);
+      xAnchor: 0.5,
+      yAnchor: 0.5,
+    });
   };
 
   const syncMarkers = (list: NearbyReport[]) => {
-    const group = markersRef.current;
-    if (!group) return;
+    const map = mapRef.current;
+    if (!map) return;
     const nextIds = new Set(list.map(report => report.id));
     markerByIdRef.current.forEach((marker, id) => {
       if (!nextIds.has(id)) {
-        group.removeLayer(marker);
+        marker.remove();
         markerByIdRef.current.delete(id);
+        popupCheckByIdRef.current.delete(id);
       }
     });
     list.forEach(report => {
       if (markerByIdRef.current.has(report.id)) return;
-      const marker = L.marker([report.lat, report.lng], {
-        icon: L.divIcon({
-          html: `<span class="report-map-marker-pin"><img class="report-map-marker-default" src="${REPORT_ICON}" alt="" width="32" height="40" /><img class="report-map-marker-active" src="${REPORT_ACTIVE_ICON}" alt="" width="32" height="40" /></span>`,
-          iconSize: [32, 40],
-          iconAnchor: [16, 35],
-          popupAnchor: [0, -35],
-          className: "report-map-marker",
-        }),
-        title: report.title,
+      const marker = map.addMarker([report.lat, report.lng], `<span class="report-map-marker-pin"><img class="report-map-marker-default" src="${REPORT_ICON}" alt="" width="32" height="40" /><img class="report-map-marker-active" src="${REPORT_ACTIVE_ICON}" alt="" width="32" height="40" /></span>`, {
+        className: "report-map-marker",
+        xAnchor: 0.5,
+        yAnchor: 0.875,
       });
-      marker.on("click", () => {
-        const pin = marker.getElement()?.querySelector(".report-map-marker-pin");
+      marker.getElement().addEventListener("click", () => {
+        const pin = marker.getElement().querySelector(".report-map-marker-pin");
         if (!pin || reducedMotion) return;
         pin.classList.remove("is-popping");
         void (pin as HTMLElement).offsetWidth;
         pin.classList.add("is-popping");
       });
-      marker.bindPopup(createPopupContent(report, () => {
-        const catalogId = report.catalogId;
-        if (typeof catalogId === "number") startChatRef.current?.([catalogId]);
-      }), {
-        className: "report-map-popup",
-        closeButton: false,
-        offset: L.point(0, -8),
-        maxWidth: 280,
+      const popup = createPopupContent(
+        report,
+        selected.includes(report.id),
+        () => toggleReportRef.current?.(report, false),
+        () => {
+          const catalogId = report.catalogId;
+          if (typeof catalogId === "number") startChatRef.current?.([catalogId]);
+        },
+      );
+      marker.bindPopup(popup.root);
+      popupCheckByIdRef.current.set(report.id, popup.check);
+      // 마커를 더블클릭하면 지도 기본 더블클릭 줌 대신 해당 보고서 위치로 이동한다.
+      marker.getElement().addEventListener("dblclick", event => {
+        event.stopPropagation();
+        void flyToReport(report);
       });
-      marker.addTo(group);
       markerByIdRef.current.set(report.id, marker);
     });
   };
 
   // 지도에 표시되는 보고서 마커도 현재 활성 지역·검색 결과(shown)에만 맞춘다.
   useEffect(() => {
+    if (!mapReady) return;
     if (askLocation || loading) {
       syncMarkers([]);
       return;
     }
     syncMarkers(shown);
     markerByIdRef.current.forEach((marker, id) => {
-      marker.getElement()?.classList.toggle("is-selected", selected.includes(id));
+      const isSelected = selected.includes(id);
+      marker.setSelected(isSelected);
+      const check = popupCheckByIdRef.current.get(id);
+      if (check) {
+        check.classList.toggle("is-selected", isSelected);
+        check.setAttribute("aria-checked", String(isSelected));
+      }
     });
-  }, [shown, askLocation, loading, selected]);
+  }, [shown, askLocation, loading, selected, mapReady]);
 
   const loadNearby = (nextCenter: [number, number], labelFallback: string, focusOwnRegion = false) => {
     loadAbortRef.current?.abort();
@@ -889,10 +889,9 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
           const closest = regionList.filter(item => item.distanceKm <= NEARBY_KM).slice(0, 5);
           const targets = closest.length ? closest : regionList.slice(0, 3);
           userMoveRef.current = false;
-          map.fitBounds(L.latLngBounds([nextCenter, ...targets.map(item => [item.lat, item.lng] as [number, number])]), {
+          map.fitBounds(GeoBounds.fromPoints([nextCenter, ...targets.map(item => [item.lat, item.lng] as [number, number])]), {
             padding: [48, 48],
             maxZoom: DEFAULT_ZOOM,
-            animate: !reducedMotion,
           });
         }
       })
@@ -985,7 +984,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     applyUserMarker(center);
   };
 
-  const toggleReport = (report: NearbyReport) => {
+  const toggleReport = (report: NearbyReport, shouldFly = true) => {
     if (selected.includes(report.id)) {
       setSelected(current => current.filter(id => id !== report.id));
       return;
@@ -995,8 +994,9 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
       return;
     }
     setSelected(current => [...current, report.id]);
-    void flyToReport(report, true);
+    if (shouldFly) void flyToReport(report, true);
   };
+  toggleReportRef.current = toggleReport;
 
   return (
     <div className={`report-map-page${panelOpen ? "" : " is-panel-collapsed"}`}>
@@ -1010,13 +1010,14 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
               const keyword = query.trim();
               if (!keyword || keyword === pickedAddress) return;
               // Enter는 입력한 글자와 관련된 보고서를 리스트에 보여준다. 관련 보고서가 하나도 없을 때만 첫 주소로 이동한다.
-              const hasRelatedReport = reports.some(report => matchesReport(report, keyword));
-              if (!hasRelatedReport && addressHits[0]) {
+              const matched = reports.filter(report => matchesReport(report, keyword));
+              if (!matched.length && addressHits[0]) {
                 pickAddress(addressHits[0]);
                 return;
               }
               setAppliedQuery(keyword);
               applyRegion("");
+              setLocationName(matched.length === 1 ? (matched[0].regionLabel || "대한민국") : "대한민국");
               setAddressOpen(false);
               mapRef.current?.closePopup();
             }}
@@ -1145,7 +1146,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
           <p className="report-map-side-title body1-sb-18">{locationName || "00시 00동"}</p>
           <div className="report-map-side-count-row">
             <p className="report-map-side-count body3-m-14">
-              {appliedQuery ? "검색 결과" : regionFilter || areaBounds ? "지역 보고서" : "전체 보고서"} <strong className="body3-m-14">{loading ? "00" : shown.length}</strong> 건
+              {appliedQuery ? "검색된 보고서" : regionFilter || areaBounds ? "지역 보고서" : "전체 보고서"} <strong className="body3-m-14">{loading ? "00" : shown.length}</strong> 건
               {selected.length > 0 && <> · <strong className="body3-m-14">{selected.length}</strong> 건 선택 됨</>}
             </p>
             <SortSelect value={sort} onChange={setSort} options={MAP_SORT_OPTIONS} />
@@ -1251,6 +1252,8 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
 
       <div className="report-map-viewport">
         <div ref={canvasRef} className="report-map-canvas" aria-label="유적 지도" />
+        <MapMeasureOverlay map={mapReady ? mapRef.current : null} activeTool={activeTool} onFinishTool={() => setActiveTool(null)} />
+        {mapError && <p className="report-map-canvas-error body3-r-14" role="alert">{mapError}</p>}
 
         <AnimatePresence>
           {(mapMoved || areaSearching) && !askLocation && !loading && (
@@ -1281,6 +1284,10 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
           <button type="button" className={mapType === "general" ? "is-active" : undefined} onClick={() => setMapType("general")}>
             <span className="report-map-type-thumb report-map-type-thumb--general" aria-hidden="true" />
             <span className="body5-r-12">일반지도</span>
+          </button>
+          <button type="button" className={mapType === "soft" ? "is-active" : undefined} onClick={() => setMapType("soft")}>
+            <span className="report-map-type-thumb report-map-type-thumb--soft" aria-hidden="true" />
+            <span className="body5-r-12">백지도</span>
           </button>
           <button type="button" className={mapType === "satellite" ? "is-active" : undefined} onClick={() => setMapType("satellite")}>
             <span className="report-map-type-thumb report-map-type-thumb--satellite" aria-hidden="true" />

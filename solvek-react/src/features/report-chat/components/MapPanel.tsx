@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { KeyboardEvent, PointerEvent } from "react";
-import * as L from "leaflet";
+import { GeoBounds, KakaoMap, loadKakaoMaps, type KakaoMarker, type KakaoOverlay, type LatLngLike, type LatLngTuple } from "../../report-search/kakaoMap";
+import { MapMeasureOverlay } from "../../report-search/components/MapMeasureOverlay";
 
 import { mapDocument } from "../data";
 import { springSoft, tapScale } from "../../report-search/motionConfig";
@@ -77,7 +78,8 @@ type ReportOverlayDrag =
 
 type AppliedReportOverlay = {
   container: HTMLDivElement;
-  bounds: L.LatLngBounds;
+  bounds: GeoBounds;
+  overlay: KakaoOverlay;
   update: () => void;
 };
 
@@ -89,9 +91,9 @@ type SettingsPopupDrag = {
 };
 
 const MAX_ACTIVE_LAYERS = 5;
-const INITIAL_MAP_CENTER: L.LatLngExpression = [35.272, 128.406];
+const INITIAL_MAP_CENTER: LatLngTuple = [35.272, 128.406];
 const INITIAL_MAP_ZOOM = 14;
-const MAP_MARKER_POSITION: L.LatLngExpression = [35.272, 128.406];
+const MAP_MARKER_POSITION: LatLngTuple = [35.272, 128.406];
 const MAP_PIN_ICON_URL = "./image/icon/default/report.svg";
 const MAP_LOCATION_ADDRESS = mapDocument.location;
 const MAP_MARKER_REPORT_INFO = "함안 윤내리 토기가마 I · 도면 14. 1~2호 토기가마 평면도";
@@ -161,9 +163,8 @@ export function MapPanel({
   });
   const checkedOrderRef = useRef(checkedOrder);
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const leafletMapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
-  const markerRef = useRef<L.Marker | null>(null);
+  const mapRef = useRef<KakaoMap | null>(null);
+  const markerRef = useRef<KakaoMarker | null>(null);
   const reverseGeocodeTimerRef = useRef<number | null>(null);
   const reverseGeocodeSeqRef = useRef(0);
   const reportOverlayDragRef = useRef<ReportOverlayDrag | null>(null);
@@ -196,7 +197,7 @@ export function MapPanel({
     setIsReportOverlayApplied(true);
     setIsApplyToastVisible(false);
 
-    const map = leafletMapRef.current;
+    const map = mapRef.current;
     if (map) {
       createAppliedReportImageOverlay(getReportOverlayBounds(initialOverlay), initialOverlay);
     }
@@ -213,121 +214,108 @@ export function MapPanel({
   }, []);
 
   useEffect(() => {
-    if (!mapContainerRef.current || leafletMapRef.current) return;
+    if (!mapContainerRef.current || mapRef.current) return;
+    let cancelled = false;
+    let teardown: (() => void) | null = null;
 
-    const map = L.map(mapContainerRef.current, {
-      center: INITIAL_MAP_CENTER,
-      zoom: INITIAL_MAP_ZOOM,
-      zoomControl: false,
-      attributionControl: false,
-    });
+    loadKakaoMaps()
+      .then(kakao => {
+        const target = mapContainerRef.current;
+        if (cancelled || !target || mapRef.current) return;
 
-    const tileConfig = getTileLayerConfig(mapType);
-    tileLayerRef.current = L.tileLayer(tileConfig.url, {
-      attribution: tileConfig.attribution,
-      maxZoom: tileConfig.maxZoom,
-    }).addTo(map);
+        const map = new KakaoMap(kakao, target, INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM);
+        map.setMapType(mapType);
 
-    L.circle(MAP_MARKER_POSITION, {
-      radius: 170,
-      color: "#E11D48",
-      weight: 2,
-      dashArray: "6 5",
-      fillColor: "#E11D48",
-      fillOpacity: 0.12,
-    }).addTo(map);
+        // 반경 170m 점선 원
+        map.addCircle(MAP_MARKER_POSITION, {
+          radius: 170,
+          strokeColor: "#E11D48",
+          strokeWeight: 2,
+          strokeStyle: "shortdash",
+          fillColor: "#E11D48",
+          fillOpacity: 0.12,
+        });
 
-    const markerIcon = L.icon({
-      iconUrl: MAP_PIN_ICON_URL,
-      iconSize: [32, 40],
-      iconAnchor: [16, 35],
-      tooltipAnchor: [0, -35],
-      className: "report-map-marker",
-    });
+        const marker = map.addMarker(
+          MAP_MARKER_POSITION,
+          `<img src="${MAP_PIN_ICON_URL}" alt="" width="32" height="40" />`,
+          { className: "report-map-marker", xAnchor: 0.5, yAnchor: 0.875 },
+        );
+        marker.getElement().title = MAP_LOCATION_ADDRESS;
+        marker.bindTooltip(getMarkerTooltipHtml(MAP_LOCATION_ADDRESS), "map-panel__marker-tooltip");
+        markerRef.current = marker;
 
-    const marker = L.marker(MAP_MARKER_POSITION, {
-      icon: markerIcon,
-      keyboard: true,
-      title: MAP_LOCATION_ADDRESS,
-    })
-      .bindTooltip(getMarkerTooltipHtml(MAP_LOCATION_ADDRESS), {
-        className: "map-panel__marker-tooltip",
-        direction: "top",
-        opacity: 1,
-        sticky: true,
+        const updateLocationDisplay = (address: string) => {
+          setDisplayLocation(address);
+        };
+
+        const scheduleReverseGeocode = (center: LatLngLike) => {
+          if (reverseGeocodeTimerRef.current !== null) {
+            window.clearTimeout(reverseGeocodeTimerRef.current);
+          }
+
+          reverseGeocodeTimerRef.current = window.setTimeout(async () => {
+            const requestSeq = reverseGeocodeSeqRef.current + 1;
+            reverseGeocodeSeqRef.current = requestSeq;
+
+            const address = await reverseGeocodeAddress(center);
+            if (reverseGeocodeSeqRef.current !== requestSeq) return;
+
+            updateLocationDisplay(address ?? getFallbackMapAddress(center));
+          }, 550);
+        };
+
+        const syncLocation = () => {
+          const center = map.getCenter();
+          updateLocationDisplay(getFallbackMapAddress(center));
+          scheduleReverseGeocode(center);
+        };
+
+        map.on("moveend", syncLocation);
+        map.on("zoomend", syncLocation);
+        syncLocation();
+
+        mapRef.current = map;
+        setIsMapReady(true);
+
+        teardown = () => {
+          map.off("moveend", syncLocation);
+          map.off("zoomend", syncLocation);
+          map.remove();
+          mapRef.current = null;
+          markerRef.current = null;
+          setIsMapReady(false);
+        };
       })
-      .addTo(map);
-    markerRef.current = marker;
-
-    const updateLocationDisplay = (address: string) => {
-      setDisplayLocation(address);
-    };
-
-    const scheduleReverseGeocode = (center: L.LatLng) => {
-      if (reverseGeocodeTimerRef.current !== null) {
-        window.clearTimeout(reverseGeocodeTimerRef.current);
-      }
-
-      reverseGeocodeTimerRef.current = window.setTimeout(async () => {
-        const requestSeq = reverseGeocodeSeqRef.current + 1;
-        reverseGeocodeSeqRef.current = requestSeq;
-
-        const address = await reverseGeocodeAddress(center);
-        if (reverseGeocodeSeqRef.current !== requestSeq) return;
-
-        updateLocationDisplay(address ?? getFallbackMapAddress(center));
-      }, 550);
-    };
-
-    const syncLocation = () => {
-      const center = map.getCenter();
-      updateLocationDisplay(getFallbackMapAddress(center));
-      scheduleReverseGeocode(center);
-    };
-
-    map.on("moveend", syncLocation);
-    map.on("zoomend", syncLocation);
-    syncLocation();
-
-    leafletMapRef.current = map;
-    setIsMapReady(true);
+      .catch(() => {
+        // 지도를 못 불러와도 패널의 나머지 UI는 그대로 둔다.
+      });
 
     return () => {
+      cancelled = true;
       if (reverseGeocodeTimerRef.current !== null) {
         window.clearTimeout(reverseGeocodeTimerRef.current);
         reverseGeocodeTimerRef.current = null;
       }
-      map.off("moveend", syncLocation);
-      map.off("zoomend", syncLocation);
-      map.remove();
-      leafletMapRef.current = null;
-      tileLayerRef.current = null;
-      markerRef.current = null;
-      setIsMapReady(false);
+      teardown?.();
     };
   }, []);
 
   useEffect(() => {
-    if (!overlayRequest || !isReportOverlayApplied || appliedReportImageOverlayRef.current || !leafletMapRef.current) return;
+    if (!overlayRequest || !isReportOverlayApplied || appliedReportImageOverlayRef.current || !mapRef.current) return;
 
     const initialOverlay = reportOverlay.visible ? reportOverlay : { ...REPORT_OVERLAY_INITIAL, visible: true };
     createAppliedReportImageOverlay(getReportOverlayBounds(initialOverlay), initialOverlay);
   }, [isMapReady, overlayRequest?.requestId, isReportOverlayApplied]);
 
   useEffect(() => {
-    const map = leafletMapRef.current;
-    if (!map) return;
-
-    const tileConfig = getTileLayerConfig(mapType);
-    tileLayerRef.current?.remove();
-    tileLayerRef.current = L.tileLayer(tileConfig.url, {
-      attribution: tileConfig.attribution,
-      maxZoom: tileConfig.maxZoom,
-    }).addTo(map);
-  }, [mapType]);
+    const map = mapRef.current;
+    if (!map || !isMapReady) return;
+    map.setMapType(mapType);
+  }, [mapType, isMapReady]);
 
   useEffect(() => {
-    const map = leafletMapRef.current;
+    const map = mapRef.current;
     if (!map) return;
 
     const frame = window.requestAnimationFrame(() => {
@@ -345,7 +333,7 @@ export function MapPanel({
     if (!mapContainerRef.current || typeof ResizeObserver === "undefined") return;
 
     const observer = new ResizeObserver(() => {
-      leafletMapRef.current?.invalidateSize();
+      mapRef.current?.invalidateSize();
     });
 
     observer.observe(mapContainerRef.current);
@@ -411,24 +399,28 @@ export function MapPanel({
 
   const removeAppliedReportImageOverlay = () => {
     const appliedOverlay = appliedReportImageOverlayRef.current;
-    const map = leafletMapRef.current;
+    const map = mapRef.current;
 
     if (appliedOverlay && map) {
-      map.off("zoomend viewreset resize moveend", appliedOverlay.update);
-      appliedOverlay.container.remove();
+      map.off("zoomend", appliedOverlay.update);
+      map.off("moveend", appliedOverlay.update);
     }
+    appliedOverlay?.overlay.remove();
 
     appliedReportImageOverlayRef.current = null;
   };
 
   const getReportOverlayBounds = (overlay: ReportOverlayState) => {
-    const map = leafletMapRef.current;
-    if (!map) return L.latLngBounds(INITIAL_MAP_CENTER, INITIAL_MAP_CENTER);
+    const map = mapRef.current;
+    if (!map) return GeoBounds.fromPoints([INITIAL_MAP_CENTER, INITIAL_MAP_CENTER]);
 
-    const northWest = map.containerPointToLatLng(L.point(overlay.x, overlay.y));
-    const southEast = map.containerPointToLatLng(L.point(overlay.x + overlay.width, overlay.y + overlay.height));
+    const northWest = map.latLngFromPoint(overlay.x, overlay.y);
+    const southEast = map.latLngFromPoint(overlay.x + overlay.width, overlay.y + overlay.height);
 
-    return L.latLngBounds(northWest, southEast);
+    return GeoBounds.fromPoints([
+      [northWest.lat, northWest.lng],
+      [southEast.lat, southEast.lng],
+    ]);
   };
 
   const clampSettingsPopupPosition = (x: number, y: number) => {
@@ -484,8 +476,8 @@ export function MapPanel({
     settingsPopupDragRef.current = null;
   };
 
-  const createAppliedReportImageOverlay = (bounds: L.LatLngBounds, overlay = reportOverlay) => {
-    const map = leafletMapRef.current;
+  const createAppliedReportImageOverlay = (bounds: GeoBounds, overlay = reportOverlay) => {
+    const map = mapRef.current;
     if (!map) return;
 
     removeAppliedReportImageOverlay();
@@ -499,19 +491,22 @@ export function MapPanel({
     image.style.opacity = String(overlay.opacity);
     image.style.transform = `rotate(${overlay.rotation}deg)`;
     container.appendChild(image);
-    map.getPanes().overlayPane.appendChild(container);
+
+    // 북서쪽 모서리에 붙이고, 크기만 지도 배율에 맞춰 다시 계산한다(지도 이동은 카카오가 따라간다).
+    const northWest: LatLngTuple = [bounds.north, bounds.west];
+    const kakaoOverlay = map.addOverlay(northWest, container, { xAnchor: 0, yAnchor: 0, zIndex: 700 });
 
     const update = () => {
-      const northWestPoint = map.latLngToLayerPoint(bounds.getNorthWest());
-      const southEastPoint = map.latLngToLayerPoint(bounds.getSouthEast());
-      L.DomUtil.setPosition(container, northWestPoint);
+      const northWestPoint = map.pointFromLatLng(northWest);
+      const southEastPoint = map.pointFromLatLng([bounds.south, bounds.east]);
       container.style.width = `${Math.max(1, southEastPoint.x - northWestPoint.x)}px`;
       container.style.height = `${Math.max(1, southEastPoint.y - northWestPoint.y)}px`;
     };
 
     update();
-    map.on("zoomend viewreset resize moveend", update);
-    appliedReportImageOverlayRef.current = { container, bounds, update };
+    map.on("zoomend", update);
+    map.on("moveend", update);
+    appliedReportImageOverlayRef.current = { container, bounds, overlay: kakaoOverlay, update };
   };
 
   const resetReportOverlay = () => {
@@ -536,7 +531,7 @@ export function MapPanel({
   };
 
   const applyReportOverlay = () => {
-    const map = leafletMapRef.current;
+    const map = mapRef.current;
     if (map) {
       createAppliedReportImageOverlay(getReportOverlayBounds(reportOverlay));
     }
@@ -556,12 +551,12 @@ export function MapPanel({
   };
 
   const editAppliedReportOverlay = () => {
-    const map = leafletMapRef.current;
+    const map = mapRef.current;
     const bounds = appliedReportImageOverlayRef.current?.bounds;
 
     if (map && bounds) {
-      const northWestPoint = map.latLngToContainerPoint(bounds.getNorthWest());
-      const southEastPoint = map.latLngToContainerPoint(bounds.getSouthEast());
+      const northWestPoint = map.pointFromLatLng([bounds.north, bounds.west]);
+      const southEastPoint = map.pointFromLatLng([bounds.south, bounds.east]);
 
       setReportOverlay((current) => ({
         ...current,
@@ -728,8 +723,13 @@ export function MapPanel({
     <div className={`map-panel map-panel--${mapType} h-full`}>
       <div className="map-panel__viewport">
         <div className="map-panel__canvas" aria-hidden="true">
-          <div ref={mapContainerRef} className="map-panel__leaflet" />
+          <div ref={mapContainerRef} className="map-panel__map" />
         </div>
+        <MapMeasureOverlay
+          map={isMapReady ? mapRef.current : null}
+          activeTool={activeTool === "radius" || activeTool === "distance" ? activeTool : null}
+          onFinishTool={() => setActiveTool(null)}
+        />
 
         <AnimatePresence>
           {isApplyToastVisible && (
@@ -1005,7 +1005,7 @@ export function MapPanel({
                 className="map-control__btn"
                 type="button"
                 aria-label="확대"
-                onClick={() => leafletMapRef.current?.zoomIn()}
+                onClick={() => mapRef.current?.zoomIn()}
                 {...tapScale}
               >
                 <i className="plus-icon" aria-hidden="true"></i>
@@ -1014,7 +1014,7 @@ export function MapPanel({
                 className="map-control__btn"
                 type="button"
                 aria-label="축소"
-                onClick={() => leafletMapRef.current?.zoomOut()}
+                onClick={() => mapRef.current?.zoomOut()}
                 {...tapScale}
               >
                 <i className="minus-icon" aria-hidden="true"></i>
@@ -1408,38 +1408,6 @@ function getLayerCheckboxId(path: number[]) {
   return `map-layer-${path.join("-")}`;
 }
 
-function getTileLayerConfig(type: MapTypeId) {
-  if (type === "terrain") {
-    return {
-      url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
-      attribution: "Map data: OpenStreetMap, SRTM | OpenTopoMap",
-      maxZoom: 17,
-    };
-  }
-
-  if (type === "satellite") {
-    return {
-      url: "https://xdworld.vworld.kr/2d/Satellite/service/{z}/{x}/{y}.jpeg",
-      attribution: "© VWorld",
-      maxZoom: 19,
-    };
-  }
-
-  if (type === "soft") {
-    return {
-      url: "https://xdworld.vworld.kr/2d/gray/service/{z}/{x}/{y}.png",
-      attribution: "© VWorld",
-      maxZoom: 19,
-    };
-  }
-
-  return {
-    url: "https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
-    attribution: "© VWorld",
-    maxZoom: 19,
-  };
-}
-
 function getPointerAngle(clientX: number, clientY: number, centerX: number, centerY: number) {
   return (Math.atan2(clientY - centerY, clientX - centerX) * 180) / Math.PI;
 }
@@ -1452,13 +1420,13 @@ function getMarkerTooltipHtml(address: string) {
   `;
 }
 
-function getFallbackMapAddress(center: L.LatLng) {
+function getFallbackMapAddress(center: LatLngLike) {
   const isNearHaman = center.lat >= 35.0 && center.lat <= 35.5 && center.lng >= 128.1 && center.lng <= 128.7;
   if (isNearHaman) return "함안군 가야읍 일대 주소 확인 중";
   return "현재 지도 중심 주소 확인 중";
 }
 
-async function reverseGeocodeAddress(center: L.LatLng) {
+async function reverseGeocodeAddress(center: LatLngLike) {
   const params = new URLSearchParams({
     format: "jsonv2",
     lat: center.lat.toString(),
