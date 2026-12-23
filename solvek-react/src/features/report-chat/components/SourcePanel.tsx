@@ -5,8 +5,11 @@ import { sourceDocument } from "../data";
 import { springSoft } from "../../report-search/motionConfig";
 import { ResizeHandle } from "./ResizeHandle";
 
+import type { SourceDocument } from "../types";
+
 type SourcePanelProps = {
   title: string;
+  source?: SourceDocument | null;
   embedded?: boolean;
   width?: number;
   isResizing?: boolean;
@@ -18,6 +21,7 @@ type SourcePanelProps = {
 
 export function SourcePanel({
   title,
+  source,
   embedded = false,
   width = 0,
   isResizing = false,
@@ -26,7 +30,8 @@ export function SourcePanel({
   onResizeEnter,
   onResizeLeave,
 }: SourcePanelProps) {
-  const similarityToneClass = getSimilarityToneClass(sourceDocument.similarityScore);
+  const activeDoc = source ?? sourceDocument;
+  const similarityToneClass = getSimilarityToneClass(activeDoc.similarityScore);
 
   const content = (
     <div className="h-full px-24 py-24 flex flex-col">
@@ -34,29 +39,26 @@ export function SourcePanel({
         <span className="body3-r-14 color-slate-500">유사도</span>
         <span
           className={`radius-full px-10 h-28 flex align-center justify-center body3-r-14 ${similarityToneClass}`}
-          aria-label={`AI 검색 유사도 ${sourceDocument.similarityScore}%`}
+          aria-label={`AI 검색 유사도 ${activeDoc.similarityScore}%`}
         >
-          {sourceDocument.similarityScore}%
+          {activeDoc.similarityScore}%
         </span>
-        <span className="radius-full px-10 h-28 flex align-center justify-center body3-r-14 bg-green-50 color-green-500">50%</span>
-        <span className="radius-full px-10 h-28 flex align-center justify-center body3-r-14 bg-yellow-50 color-yellow-700">30%</span>
-        <span className="radius-full px-10 h-28 flex align-center justify-center body3-r-14 bg-orange-50 color-orange-500">10%</span>
       </div>
 
       <h2 className="body2-sb-16 color-slate-900 flex align-center gap-4">
-        {sourceDocument.pageLabel}
+        {activeDoc.pageLabel}
         <span className="color-slate-200" style={{ fontSize: 14, margin: "0 0.4rem" }}>|</span>
-        {title || sourceDocument.title}
+        {activeDoc.title || title || sourceDocument.title}
       </h2>
 
       <article
         className="border border-slate-300 radius-md-8 bg-slate-50 flex-1 overflow-hidden flex align-center justify-center mt-24"
         style={{ minHeight: "0", maxHeight: "100%" }}
       >
-        {sourceDocument.pageImageUrl ? (
+        {activeDoc.pageImageUrl ? (
           <img
-            src={sourceDocument.pageImageUrl}
-            alt={`${title || sourceDocument.title} ${sourceDocument.pageLabel} 원문 이미지`}
+            src={activeDoc.pageImageUrl}
+            alt={`${activeDoc.title || title} ${activeDoc.pageLabel} 원문 이미지`}
             className="w-full h-full"
             style={{ objectFit: "contain" }}
           />

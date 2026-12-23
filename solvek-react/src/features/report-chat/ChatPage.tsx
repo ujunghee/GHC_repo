@@ -2,8 +2,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 
 import {
-  createAssistantMessage,
-  createImageMatchAssistantMessage,
   getSuggestionLabels,
   panelCollapseDelay,
   panelDefaultWidth,
@@ -15,7 +13,9 @@ import {
   getRightPanelWidth,
   sourcePanelMinWidth,
 } from "./data";
-import type { ChatMessage, ChatPageProps, DrawingCandidate, RightPanelMode } from "./types";
+import { fetchReportHints, fileToBase64, postChatAnswer, type HistoryTurn } from "./chatApi";
+import { sanitizeMessagesForStorage } from "./chatHistory";
+import type { ChatCitation, ChatMessage, ChatPageProps, DrawingCandidate, RightPanelMode, SourceDocument } from "./types";
 import { reportData } from "../report-search/data";
 import { buildGroupedReports, filterReportsByKeyword } from "../report-search/searchUtils";
 import { springSoft, tapScale } from "../report-search/motionConfig";
@@ -26,12 +26,13 @@ import { ReportChatSidePanel } from "./components/ReportChatSidePanel";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { SourcePanel } from "./components/SourcePanel";
 
-export function ChatPage({ reports, onBack }: ChatPageProps) {
+export function ChatPage({ sessionId, reports, initialMessages = [], onSessionChange, onBack }: ChatPageProps) {
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isPanelOpen, setIsPanelOpen] = useState(true);
-  const [panelWidth, setPanelWidth] = useState(panelDefaultWidth);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => initialMessages);
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [focusedReportId, setFocusedReportId] = useState<number | null>(null);
+  const [panelWidth, setPanelWidth] = useState(300);
   const [isPanelResizing, setIsPanelResizing] = useState(false);
   const [isPanelResizeHover, setIsPanelResizeHover] = useState(false);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("none");
@@ -42,6 +43,9 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
   const [isSourcePanelResizing, setIsSourcePanelResizing] = useState(false);
   const [isSourcePanelResizeHover, setIsSourcePanelResizeHover] = useState(false);
   const [activeSourceTitle, setActiveSourceTitle] = useState(sourceDocument.title);
+  const [activeSource, setActiveSource] = useState<SourceDocument | null>(null);
+  const [isSending, setIsSending] = useState(false);
+  const [remoteHints, setRemoteHints] = useState<string[]>([]);
   const [mapOverlayRequest, setMapOverlayRequest] = useState<MapOverlayRequest | null>(null);
   const isRightPanelOpen = rightPanelMode !== "none";
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -56,6 +60,12 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
   const searchResultListRef = useRef<HTMLUListElement>(null);
   const pendingSearchScrollTopRef = useRef<number | null>(null);
   const panelCollapseTimerRef = useRef<number | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const nextMessageIdRef = useRef(
+    initialMessages.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+  );
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
   const isChatCompact = viewportWidth <= 1100;
   const shouldPreferConversation = viewportWidth <= 1280;
 
@@ -90,10 +100,36 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
   const isAllChecked = panelReports.length > 0 && activePanelCount === panelReports.length;
   const isPartiallyChecked = activePanelCount > 0 && activePanelCount < panelReports.length;
   const reportTitle = activeReports[0]?.title ?? "보고서 선택";
-  const suggestionLabels = getSuggestionLabels(activeReports);
+  const fallbackSuggestionLabels = useMemo(() => getSuggestionLabels(activeReports), [activeReports]);
+  const suggestionLabels = remoteHints.length > 0 ? remoteHints : fallbackSuggestionLabels;
   const hasSourceContent = messages.some(
-    (item) => item.role === "assistant" && (item.hasEvidence || item.drawingCandidates?.length),
+    (item) =>
+      item.role === "assistant" &&
+      (item.hasEvidence || item.drawingCandidates?.length || (item.citations?.length ?? 0) > 0),
   );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const singleSourceId = activeReports.length === 1 ? activeReports[0]?.sourceId : null;
+    if (!singleSourceId) {
+      setRemoteHints([]);
+      return () => controller.abort();
+    }
+
+    fetchReportHints(singleSourceId, controller.signal).then((hints) => {
+      if (!controller.signal.aborted) {
+        setRemoteHints(hints.slice(0, 4));
+      }
+    });
+
+    return () => controller.abort();
+  }, [activeReports]);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     const handleResize = () => setViewportWidth(window.innerWidth);
@@ -136,9 +172,30 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
     const nextReportIds = reports.map((report) => report.id);
     setPanelReportIds(nextReportIds);
     setActiveReportIds(nextReportIds);
-    setMessages([]);
+    setMessages(initialMessages);
+    nextMessageIdRef.current = initialMessages.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+    const firstCitation = [...initialMessages]
+      .reverse()
+      .find((item) => item.role === "assistant" && item.citations?.length)
+      ?.citations?.[0];
+    if (firstCitation) {
+      setActiveSourceTitle(firstCitation.reportTitle);
+      setActiveSource({
+        title: firstCitation.reportTitle,
+        pageLabel: firstCitation.pageLabel,
+        pageImageUrl: firstCitation.imageUrl,
+        similarityScore: firstCitation.score,
+      });
+    } else {
+      setActiveSource(null);
+    }
     setRightPanelMode("none");
-  }, [reports]);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (messages.some((item) => item.loading)) return;
+    onSessionChangeRef.current?.(panelReportIds, sanitizeMessagesForStorage(messages));
+  }, [panelReportIds, messages]);
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -181,6 +238,13 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
 
     const handlePointerMove = (event: PointerEvent) => {
       const nextWidth = window.innerWidth - event.clientX;
+      // Figma 245:10032: 오른쪽 경계를 일정 폭 이하로 드래그하면 지도를 끔
+      if (nextWidth < 260) {
+        setRightPanelMode("none");
+        setIsSourcePanelResizing(false);
+        setIsSourcePanelResizeHover(false);
+        return;
+      }
       const dynamicMaxWidth = getRightPanelMaxWidth(window.innerWidth, isPanelOpen ? panelWidth : 0);
       setSourcePanelWidth(Math.min(dynamicMaxWidth, Math.max(sourcePanelMinWidth, nextWidth)));
     };
@@ -260,21 +324,51 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
   };
 
   const removePanelReport = (reportId: number) => {
-    if (panelReportIds.length <= 1) return;
-
     const nextPanelReportIds = panelReportIds.filter((id) => id !== reportId);
     setPanelReportIds(nextPanelReportIds);
 
     setActiveReportIds((currentIds) => {
-      if (!currentIds.includes(reportId)) return currentIds;
       const nextActiveIds = currentIds.filter((id) => id !== reportId);
-      return nextActiveIds.length > 0 ? nextActiveIds : [nextPanelReportIds[0]];
+      if (nextActiveIds.length > 0) return nextActiveIds;
+      return nextPanelReportIds.length > 0 ? [nextPanelReportIds[0]] : [];
+    });
+
+    setFocusedReportId((current) => (current === reportId ? null : current));
+  };
+
+  const handleToggleSidePanel = () => {
+    setIsPanelOpen((prev) => {
+      const next = !prev;
+      if (next && !isChatCompact) {
+        setLastRightPanelMode("map");
+        setRightPanelMode("map");
+        setSourcePanelWidth(Math.min(600, getRightPanelMaxWidth(viewportWidth, 300)));
+      }
+      return next;
     });
   };
 
-  const openSourcePanel = () => {
+  const handleSelectSideReport = (reportId: number) => {
+    setFocusedReportId((current) => (current === reportId ? null : reportId));
+    if (!isChatCompact) {
+      setLastRightPanelMode("map");
+      setRightPanelMode("map");
+    }
+  };
+
+  const openSourcePanel = (citation?: ChatCitation) => {
     if (isChatCompact) return;
-    setActiveSourceTitle(activeReports[0]?.title ?? sourceDocument.title);
+    if (citation) {
+      setActiveSourceTitle(citation.reportTitle);
+      setActiveSource({
+        title: citation.reportTitle,
+        pageLabel: citation.pageLabel,
+        pageImageUrl: citation.imageUrl,
+        similarityScore: citation.score,
+      });
+    } else {
+      setActiveSourceTitle(activeSource?.title ?? activeReports[0]?.title ?? sourceDocument.title);
+    }
     setLastRightPanelMode("source");
     setRightPanelMode("source");
   };
@@ -316,81 +410,137 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
     setRightPanelMode(lastRightPanelMode);
   };
 
-  const sendMessage = (text: string, imageUrl?: string) => {
+  const sendMessage = async (text: string, imageUrl?: string, imageFile?: File) => {
     const nextMessage = text.trim();
-    if ((!nextMessage && !imageUrl) || activeReports.length === 0) return;
+    if ((!nextMessage && !imageUrl) || activeReports.length === 0 || isSending) return;
+
+    const reportIds = activeReports
+      .map((report) => report.sourceId)
+      .filter((id): id is string => Boolean(id));
+    if (reportIds.length === 0) return;
+
+    const titleBySourceId = new Map<string, string>();
+    for (const report of activeReports) {
+      if (report.sourceId) titleBySourceId.set(report.sourceId, report.title);
+    }
+
+    const history: HistoryTurn[] = [];
+    for (let i = 0; i < messages.length - 1; i += 1) {
+      const userMsg = messages[i];
+      const assistantMsg = messages[i + 1];
+      if (userMsg?.role === "user" && assistantMsg?.role === "assistant" && !assistantMsg.loading && !assistantMsg.isError && assistantMsg.text) {
+        history.push({ q: userMsg.text, a: assistantMsg.text });
+      }
+    }
+
+    const userMsgId = nextMessageIdRef.current++;
+    const assistantMsgId = nextMessageIdRef.current++;
 
     setMessages((current) => [
       ...current,
       {
-        id: current.length + 1,
+        id: userMsgId,
         role: "user",
         text: nextMessage,
         ...(imageUrl ? { imageUrl } : {}),
       },
-      imageUrl ? createImageMatchAssistantMessage(current.length + 2) : createAssistantMessage(current.length + 2),
+      {
+        id: assistantMsgId,
+        role: "assistant",
+        text: "",
+        loading: true,
+      },
     ]);
     setMessage("");
+    setIsSending(true);
+
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
+    try {
+      const encodedImage = imageFile ? await fileToBase64(imageFile) : null;
+      const result = await postChatAnswer({
+        reportIds,
+        query: nextMessage || "첨부한 이미지와 관련된 내용을 찾아주세요.",
+        history: history.slice(-6),
+        image: encodedImage,
+        titleBySourceId,
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      const firstCitation = result.citations[0];
+      if (firstCitation) {
+        setActiveSourceTitle(firstCitation.reportTitle);
+        setActiveSource({
+          title: firstCitation.reportTitle,
+          pageLabel: firstCitation.pageLabel,
+          pageImageUrl: firstCitation.imageUrl,
+          similarityScore: firstCitation.score,
+        });
+      }
+
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === assistantMsgId
+            ? {
+                ...item,
+                loading: false,
+                text: result.text,
+                citations: result.citations,
+                compareReports: result.compareReports,
+                hasEvidence: result.citations.length > 0,
+              }
+            : item,
+        ),
+      );
+    } catch (error) {
+      if ((error as Error)?.name === "AbortError") return;
+      const errorText = error instanceof Error ? error.message : "답변 생성 중 오류가 발생했습니다.";
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === assistantMsgId
+            ? {
+                ...item,
+                loading: false,
+                isError: true,
+                text: errorText,
+              }
+            : item,
+        ),
+      );
+    } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
+      setIsSending(false);
+    }
   };
 
   return (
     <main className="bg-white h-screen overflow-hidden flex">
-      <AnimatePresence initial={false}>
-        {!isChatCompact && isPanelOpen && hasPanelContent && (
-          <ReportChatSidePanel
-            width={panelWidth}
-            reports={panelReports}
-            activeReportIds={activeReportIds}
-            isAllChecked={isAllChecked}
-            selectAllRef={selectAllRef}
-            isResizing={isPanelResizing}
-            isResizeHover={isPanelResizeHover}
-            onBack={onBack}
-            onSearch={() => setIsSearchOpen(true)}
-            onToggleAll={toggleAllReports}
-            onToggleReport={toggleReport}
-            onRemoveReport={removePanelReport}
-            onResizeStart={(event) => {
-              event.preventDefault();
-              setIsPanelResizing(true);
-            }}
-            onResizeEnter={() => setIsPanelResizeHover(true)}
-            onResizeLeave={() => setIsPanelResizeHover(false)}
-          />
-        )}
-      </AnimatePresence>
+      <ReportChatSidePanel
+        isOpen={!isChatCompact && isPanelOpen}
+        reports={panelReports}
+        focusedReportId={focusedReportId}
+        onBack={onBack}
+        onTogglePanel={handleToggleSidePanel}
+        onClosePanel={() => setIsPanelOpen(false)}
+        onSelectReport={handleSelectSideReport}
+        onRemoveReport={removePanelReport}
+      />
 
       <section className="relative flex-1 h-screen overflow-hidden" aria-label="보고서 채팅" style={{ minWidth: 0 }}>
-        <AnimatePresence initial={false}>
-          {!isChatCompact && !isPanelOpen && hasPanelContent && (
-            <motion.button
-              className="absolute left-0 bg-white border border-slate-200 radius-md-8 flex align-center justify-center z-index-3"
-              type="button"
-              aria-label="보고서 패널 펼치기"
-              initial={{ opacity: 0, x: -12, y: "-50%" }}
-              animate={{ opacity: 1, x: 0, y: "-50%" }}
-              exit={{ opacity: 0, x: -12, y: "-50%" }}
-              transition={springSoft}
-              whileTap={tapScale.whileTap}
-              onClick={() => {
-                setPanelWidth((width) => Math.max(width, panelDefaultWidth));
-                setIsPanelOpen(true);
-              }}
-              style={{ top: "50%", width: "3.2rem", height: "6.4rem", borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
-            >
-              <i className="chevron-right-slate-700" aria-hidden="true"></i>
-            </motion.button>
-          )}
-        </AnimatePresence>
-
-        {!isChatCompact && hasSourceContent && (
+        {!isChatCompact && (hasSourceContent || isRightPanelOpen) && (
           <motion.button
             className="absolute top-0 right-16 flex align-center justify-center z-index-2"
             type="button"
             aria-label={isRightPanelOpen ? "오른쪽 패널 접기" : "오른쪽 패널 펼치기"}
             aria-pressed={isRightPanelOpen}
             onClick={toggleRightPanel}
-            style={{ top: "2rem" }}
+            style={{ top: "1.8rem" }}
             {...tapScale}
           >
             <i className={isRightPanelOpen ? "layout-right-active-icon" : "layout-right-inactive-icon"} aria-hidden="true"></i>
@@ -404,6 +554,8 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
           messages={messages}
           suggestionLabels={suggestionLabels}
           message={message}
+          isSending={isSending}
+          onBack={onBack}
           onMessageChange={setMessage}
           onSend={sendMessage}
           onOpenSource={openSourcePanel}
@@ -412,7 +564,7 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
       </section>
 
       <AnimatePresence initial={false}>
-        {!isChatCompact && isRightPanelOpen && hasSourceContent && (
+        {!isChatCompact && isRightPanelOpen && (
           <motion.aside
             key="right-panel"
             className="relative bg-white border-l border-slate-200 h-screen overflow-hidden"
@@ -437,11 +589,14 @@ export function ChatPage({ reports, onBack }: ChatPageProps) {
             />
             <div className="h-full w-full overflow-hidden">
               <div className={rightPanelMode === "source" ? "h-full" : "hidden"} aria-hidden={rightPanelMode !== "source"}>
-                <SourcePanel embedded title={activeSourceTitle} />
+                <SourcePanel embedded title={activeSourceTitle} source={activeSource} />
               </div>
               <div className={rightPanelMode === "map" ? "h-full" : "hidden"} aria-hidden={rightPanelMode !== "map"}>
                 <MapPanel
                   embedded
+                  reports={panelReports}
+                  focusedReportId={focusedReportId}
+                  onFocusReport={setFocusedReportId}
                   overlayRequest={mapOverlayRequest}
                   onOverlayClear={() => setMapOverlayRequest(null)}
                 />

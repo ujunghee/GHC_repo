@@ -33,8 +33,9 @@ export function ResizeHandle({ side, label, active, hovered, onPointerDown, onMo
         className="block h-full"
         style={{
           margin: "0 auto",
-          width: active || hovered ? "0.4rem" : "0.1rem",
-          backgroundColor: active || hovered ? "var(--slate-200)" : "rgba(0, 0, 0, 0)",
+          width: active || hovered ? "0.5rem" : "0.1rem",
+          backgroundColor: active || hovered ? "var(--slate-200, #b8bfca)" : "rgba(0, 0, 0, 0)",
+          transition: "width 0.12s ease, background-color 0.12s ease",
         }}
       />
     </div>

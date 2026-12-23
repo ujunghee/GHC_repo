@@ -100,20 +100,35 @@ export type AppliedChip = { key: keyof Filters; value: string };
 // 본문(1280px 중앙 정렬)의 왼쪽 끝이 사이드 선(200px)에 닿기 시작하는 폭.
 const RECENT_OVERLAP_QUERY = "(max-width: 1727px)";
 
-export type RecentChatEntry = {
-  key: string;
-  ids: number[];
-  title: string;
-  suffix: string;
-  titles: string[];
+export type RecentSessionView = {
+  id: string;
+  reports: Report[];
 };
 
-export function RecentReportsSide({ entries, onPick, onRemove, onClear }: { entries: RecentChatEntry[]; onPick: (ids: number[]) => void; onRemove: (key: string) => void; onClear: () => void }) {
+export function RecentReportsSide({
+  sessions,
+  onOpen,
+  onRemove,
+  onClear,
+}: {
+  sessions: RecentSessionView[];
+  onOpen: (sessionId: string) => void;
+  onRemove: (sessionId: string) => void;
+  onClear: () => void;
+}) {
   const reducedMotion = useReducedMotion();
   const [overlap, setOverlap] = useState(() => window.matchMedia(RECENT_OVERLAP_QUERY).matches);
   const [collapsed, setCollapsed] = useState(overlap);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [tip, setTip] = useState<{ titles: string[]; left: number; top: number } | null>(null);
+  const [hoveredTooltip, setHoveredTooltip] = useState<{ titles: string[]; top: number } | null>(null);
+
+  useEffect(() => {
+    if (collapsed) setHoveredTooltip(null);
+  }, [collapsed]);
+
+  useEffect(() => {
+    setHoveredTooltip(null);
+  }, [sessions]);
 
   useEffect(() => {
     if (!confirmClear) return;
@@ -152,7 +167,7 @@ export function RecentReportsSide({ entries, onPick, onRemove, onClear }: { entr
     };
   }, [overlap, collapsed]);
 
-  if (!entries.length) return null;
+  if (!sessions.length) return null;
   const slide = reducedMotion ? { duration: 0 } : fadeEase;
   return <>
     <AnimatePresence>
@@ -188,42 +203,57 @@ export function RecentReportsSide({ entries, onPick, onRemove, onClear }: { entr
           <p className="report-main-recent-title body2-sb-16">최근 기록</p>
           <button type="button" className="report-main-recent-clear body3-m-14" onClick={() => setConfirmClear(true)}>전체삭제</button>
         </div>
-        <ul className="report-main-recent-list">
+        <ul
+          className="report-main-recent-list"
+          onScroll={() => setHoveredTooltip(null)}
+          onMouseLeave={() => setHoveredTooltip(null)}
+        >
           <AnimatePresence initial={false}>
-            {entries.map(entry => <motion.li
-              key={entry.key}
-              layout={!reducedMotion}
-              initial={reducedMotion ? false : { opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reducedMotion ? undefined : { opacity: 0 }}
-              transition={reducedMotion ? { duration: 0 } : fadeEase}
-            >
-              <button
-                type="button"
-                className="report-main-recent-name body3-r-14"
-                onMouseEnter={event => {
-                  const rect = event.currentTarget.closest("li")?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
-                  setTip({ titles: entry.titles, left: rect.right + 8, top: rect.top + rect.height / 2 });
-                }}
-                onMouseLeave={() => setTip(null)}
-                onFocus={event => {
-                  const rect = event.currentTarget.closest("li")?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
-                  setTip({ titles: entry.titles, left: rect.right + 8, top: rect.top + rect.height / 2 });
-                }}
-                onBlur={() => setTip(null)}
-                onClick={() => {
-                  setTip(null);
-                  onPick(entry.ids);
-                  if (overlap) setCollapsed(true);
-                }}
-              >
-                <span className="report-main-recent-text">{entry.title}</span>
-                {entry.suffix && <span className="report-main-recent-suffix">{entry.suffix}</span>}
-              </button>
-              <button type="button" className="report-main-recent-remove" aria-label={`${entry.title}${entry.suffix ? ` ${entry.suffix}` : ""} 기록 삭제`} onClick={() => onRemove(entry.key)}>
-                <img src={searchAsset("selected-remove.svg")} alt="" width={24} height={24} />
-              </button>
-            </motion.li>)}
+            {sessions.map((session) => {
+              const firstTitle = session.reports[0]?.title ?? "";
+              const extraCount = session.reports.length - 1;
+              const titles = session.reports.map((report) => report.title);
+              return (
+                <motion.li
+                  key={session.id}
+                  layout={!reducedMotion}
+                  initial={reducedMotion ? false : { opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reducedMotion ? undefined : { opacity: 0 }}
+                  transition={reducedMotion ? { duration: 0 } : fadeEase}
+                  onMouseEnter={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const top = Math.min(rect.top + 4, window.innerHeight - 84);
+                    setHoveredTooltip({ titles, top });
+                  }}
+                  onMouseLeave={() => setHoveredTooltip(null)}
+                >
+                  <button
+                    type="button"
+                    className="report-main-recent-name body3-r-14"
+                    onClick={() => {
+                      setHoveredTooltip(null);
+                      onOpen(session.id);
+                      if (overlap) setCollapsed(true);
+                    }}
+                  >
+                    <span className="report-main-recent-name-text">{firstTitle}</span>
+                    {extraCount > 0 ? (
+                      <span className="report-main-recent-extra">외 {extraCount}건</span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    className="report-main-recent-remove"
+                    aria-label={`${firstTitle}${extraCount > 0 ? ` 외 ${extraCount}건` : ""} 기록 삭제`}
+                    onMouseEnter={() => setHoveredTooltip(null)}
+                    onClick={() => onRemove(session.id)}
+                  >
+                    <img src={searchAsset("selected-remove.svg")} alt="" width={24} height={24} />
+                  </button>
+                </motion.li>
+              );
+            })}
           </AnimatePresence>
         </ul>
         <button
@@ -236,22 +266,17 @@ export function RecentReportsSide({ entries, onPick, onRemove, onClear }: { entr
         />
       </motion.aside>}
     </AnimatePresence>
-    <AnimatePresence>
-      {tip && (
-        <motion.div
-          key="recent-tooltip"
-          className="report-main-recent-tooltip body3-m-14"
-          role="tooltip"
-          style={{ left: `${tip.left}px`, top: `${tip.top}px` }}
-          initial={reducedMotion ? false : { opacity: 0, x: -4, y: "-50%" }}
-          animate={{ opacity: 1, x: 0, y: "-50%" }}
-          exit={reducedMotion ? undefined : { opacity: 0, x: -4, y: "-50%" }}
-          transition={reducedMotion ? { duration: 0 } : { duration: 0.14 }}
-        >
-          {tip.titles.map((name, index) => <p key={index}>{name}</p>)}
-        </motion.div>
-      )}
-    </AnimatePresence>
+    {!collapsed && hoveredTooltip ? (
+      <div
+        className="report-main-recent-tooltip"
+        role="tooltip"
+        style={{ top: `${hoveredTooltip.top}px` }}
+      >
+        {hoveredTooltip.titles.map((title, index) => (
+          <p key={`${title}-${index}`}>{title}</p>
+        ))}
+      </div>
+    ) : null}
     <AnimatePresence>
       {confirmClear && (
         <motion.div

@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { GeoBounds, KakaoMap, loadKakaoMaps, type KakaoMarker, type KakaoOverlay, type LatLngLike, type LatLngTuple } from "../../report-search/kakaoMap";
 import { MapMeasureOverlay } from "../../report-search/components/MapMeasureOverlay";
+import { fetchReportsWithGeo } from "../../report-search/v1Api";
+import type { Report } from "../../report-search/types";
 
 import { mapDocument } from "../data";
 import { springSoft, tapScale } from "../../report-search/motionConfig";
@@ -21,6 +23,9 @@ export type MapOverlayRequest = {
 type MapPanelProps = {
   embedded?: boolean;
   width?: number;
+  reports?: Report[];
+  focusedReportId?: number | null;
+  onFocusReport?: (reportId: number | null) => void;
   isResizing?: boolean;
   isResizeHover?: boolean;
   overlayRequest?: MapOverlayRequest | null;
@@ -131,6 +136,9 @@ const mapTools: Array<{ id: MapToolId; label: string }> = [
 export function MapPanel({
   embedded = false,
   width = 0,
+  reports = [],
+  focusedReportId = null,
+  onFocusReport,
   isResizing = false,
   isResizeHover = false,
   overlayRequest = null,
@@ -139,8 +147,14 @@ export function MapPanel({
   onResizeEnter,
   onResizeLeave,
 }: MapPanelProps) {
-  const [isSettingsExpanded, setIsSettingsExpanded] = useState(true);
-  const [mapType, setMapType] = useState<MapTypeId>("general");
+  const [isSettingsVisible, setIsSettingsVisible] = useState(false);
+  const [isSettingsExpanded, setIsSettingsExpanded] = useState(false);
+  const [mapType, setMapType] = useState<MapTypeId>("soft");
+  const [geoBySourceId, setGeoBySourceId] = useState<Map<string, LatLngTuple>>(() => new Map());
+  const reportMarkersRef = useRef<KakaoMarker[]>([]);
+  const focusedBubbleRef = useRef<KakaoOverlay | null>(null);
+  const onFocusReportRef = useRef(onFocusReport);
+  onFocusReportRef.current = onFocusReport;
   const [activeTool, setActiveTool] = useState<MapToolId | null>(null);
   const [displayLocation, setDisplayLocation] = useState(mapDocument.location);
   const [advancedTab, setAdvancedTab] = useState(mapDocument.advancedTabs[0]);
@@ -300,6 +314,100 @@ export function MapPanel({
       teardown?.();
     };
   }, []);
+
+  // 선택된 보고서 좌표 로드
+  useEffect(() => {
+    let active = true;
+    fetchReportsWithGeo()
+      .then((items) => {
+        if (!active) return;
+        const next = new Map<string, LatLngTuple>();
+        for (const item of items) {
+          if (item.rep_coord && typeof item.rep_coord.lat === "number" && typeof item.rep_coord.lng === "number") {
+            next.set(item.id, [item.rep_coord.lat, item.rep_coord.lng]);
+          }
+        }
+        setGeoBySourceId(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 선택된 보고서 핀 & 클릭 시 전체 제목 말풍선 표시 (Figma 245:5550, 245:6419)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!isMapReady || !map) return;
+
+    reportMarkersRef.current.forEach((m) => m.remove());
+    reportMarkersRef.current = [];
+    if (focusedBubbleRef.current) {
+      focusedBubbleRef.current.remove();
+      focusedBubbleRef.current = null;
+    }
+
+    const located = reports
+      .map((report) => ({
+        report,
+        coords: report.sourceId ? geoBySourceId.get(report.sourceId) : undefined,
+      }))
+      .filter((entry): entry is { report: Report; coords: LatLngTuple } => Boolean(entry.coords));
+
+    if (located.length === 0) return;
+
+    const escapeHtml = (value: string) =>
+      value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    located.forEach(({ report, coords }) => {
+      const isFocused = focusedReportId === report.id;
+      const html = `
+        <div class="chat-map-report-pin${isFocused ? " is-focused" : ""}" title="${escapeHtml(report.title)}">
+          <img class="chat-map-report-pin__icon" src="./image/icon/chat/location-pin-red.svg" alt="" width="24" height="24" />
+          <span class="chat-map-report-pin__label">${escapeHtml(report.title)}</span>
+        </div>
+      `;
+      const pin = map.addMarker(coords, html, {
+        className: "chat-map-report-pin-wrapper",
+        xAnchor: 0.1,
+        yAnchor: 0.5,
+      });
+      pin.getElement().addEventListener("click", (event) => {
+        event.stopPropagation();
+        onFocusReportRef.current?.(report.id);
+      });
+      reportMarkersRef.current.push(pin);
+
+      if (isFocused) {
+        const bubbleEl = document.createElement("div");
+        bubbleEl.className = "chat-map-report-bubble";
+        bubbleEl.textContent = report.title;
+        focusedBubbleRef.current = map.addOverlay(coords, bubbleEl, {
+          xAnchor: 0.5,
+          yAnchor: 1,
+          offsetY: -20,
+          zIndex: 80,
+        });
+      }
+    });
+
+    const focusedEntry = located.find((entry) => entry.report.id === focusedReportId);
+    if (focusedEntry) {
+      map.flyTo(focusedEntry.coords, 11);
+    } else if (located.length === 1) {
+      map.flyTo(located[0].coords, 10);
+    } else {
+      const lats = located.map(({ coords }) => coords[0]);
+      const lngs = located.map(({ coords }) => coords[1]);
+      const bounds = new GeoBounds(
+        Math.min(...lats),
+        Math.min(...lngs),
+        Math.max(...lats),
+        Math.max(...lngs),
+      );
+      map.fitBounds(bounds, { padding: [72, 72] });
+    }
+  }, [isMapReady, reports, geoBySourceId, focusedReportId]);
 
   useEffect(() => {
     if (!overlayRequest || !isReportOverlayApplied || appliedReportImageOverlayRef.current || !mapRef.current) return;
@@ -820,7 +928,16 @@ export function MapPanel({
           </div>
         )}
 
-        {isSettingsExpanded ? (
+        {!isSettingsVisible ? (
+          <button
+            type="button"
+            className="bg-white border border-slate-200 radius-md-8 px-12 py-8 body3-m-14 color-slate-700 shadow-sm"
+            style={{ position: "absolute", top: "1.6rem", left: "1.6rem", zIndex: 10 }}
+            onClick={() => setIsSettingsVisible(true)}
+          >
+            지도 설정
+          </button>
+        ) : isSettingsExpanded ? (
           <MapSettingsPanel
             document={mapDocument}
             displayLocation={displayLocation}
@@ -831,7 +948,10 @@ export function MapPanel({
             onAdvancedTabChange={setAdvancedTab}
             onToggleNode={toggleNode}
             onToggleLayerChecked={toggleLayerChecked}
-            onCollapse={() => setIsSettingsExpanded(false)}
+            onCollapse={() => {
+              setIsSettingsExpanded(false);
+              setIsSettingsVisible(false);
+            }}
           />
         ) : (
           <MapSettingsPopup

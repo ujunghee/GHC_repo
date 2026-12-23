@@ -1,201 +1,245 @@
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useState } from "react";
-import type { PointerEvent, RefObject } from "react";
+import type { MouseEvent } from "react";
 
 import { springSoft, tapScale } from "../../report-search/motionConfig";
 import type { Report } from "../../report-search/types";
-import { ResizeHandle } from "./ResizeHandle";
 
 export type ReportChatSidePanelProps = {
-  width: number;
+  isOpen: boolean;
   reports: Report[];
-  activeReportIds: number[];
-  isAllChecked: boolean;
-  selectAllRef: RefObject<HTMLInputElement>;
-  isResizing: boolean;
-  isResizeHover: boolean;
+  focusedReportId: number | null;
   onBack: () => void;
-  onSearch: () => void;
-  onToggleAll: () => void;
-  onToggleReport: (reportId: number) => void;
-  /** 패널 목록에서 보고서 제거 */
+  onTogglePanel: () => void;
+  onClosePanel: () => void;
+  onSelectReport: (reportId: number) => void;
   onRemoveReport: (reportId: number) => void;
-  onResizeStart: (event: PointerEvent<HTMLDivElement>) => void;
-  onResizeEnter: () => void;
-  onResizeLeave: () => void;
+};
+
+type TooltipState = {
+  title: string;
+  x: number;
+  y: number;
 };
 
 export function ReportChatSidePanel({
-  width,
+  isOpen,
   reports,
-  activeReportIds,
-  isAllChecked,
-  selectAllRef,
-  isResizing,
-  isResizeHover,
+  focusedReportId,
   onBack,
-  onSearch,
-  onToggleAll,
-  onToggleReport,
+  onTogglePanel,
+  onClosePanel,
+  onSelectReport,
   onRemoveReport,
-  onResizeStart,
-  onResizeEnter,
-  onResizeLeave,
 }: ReportChatSidePanelProps) {
-  const [hoveredReportId, setHoveredReportId] = useState<number | null>(null);
-  const [menuReportId, setMenuReportId] = useState<number | null>(null);
+  const [isDocHover, setIsDocHover] = useState(false);
+  const [hoveredTrashId, setHoveredTrashId] = useState<number | null>(null);
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<Report | null>(null);
+  const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+
+  const handleItemMouseMove = (event: MouseEvent<HTMLLIElement>, report: Report) => {
+    setTooltip({
+      title: report.title,
+      x: event.clientX + 14,
+      y: event.clientY + 14,
+    });
+  };
+
+  const handleConfirmDelete = () => {
+    if (!pendingDeleteReport) return;
+    onRemoveReport(pendingDeleteReport.id);
+    setPendingDeleteReport(null);
+    setHoveredTrashId(null);
+  };
 
   return (
-    <motion.aside
-      key="report-panel"
-      className="relative bg-slate-50 border-r border-slate-200 h-screen flex flex-col overflow-hidden"
-      initial={{ width: 0, opacity: 0 }}
-      animate={{ width, opacity: 1 }}
-      exit={{ width: 0, opacity: 0 }}
-      transition={isResizing ? { duration: 0 } : springSoft}
-      style={{ flexShrink: 0 }}
-    >
-      <header className="border-b border-slate-200 px-16 py-24 flex align-center justify-between" style={{ height: "8rem" }}>
-        <motion.button className="flex align-center gap-8" type="button" onClick={onBack} {...tapScale}>
-          <i className="home-icon" aria-hidden="true"></i>
-          <span className="body2-m-16 color-slate-900">홈으로</span>
-        </motion.button>
-        <motion.button className="flex align-center gap-8" type="button" aria-label="보고서 검색" onClick={onSearch} {...tapScale}>
-          <i className="search-icon-40" aria-hidden="true"></i>
-          <span className="body2-m-16 color-slate-900">검색</span>
-        </motion.button>
-      </header>
+    <>
+      {/* 좌측 고정 60px 슬림 레일 (Figma 245:5751) */}
+      <nav className="chat-rail" aria-label="채팅 탐색 메뉴">
+        <div className="chat-rail__stack">
+          <motion.button
+            type="button"
+            className="chat-rail__icon-btn"
+            aria-label="홈으로"
+            title="홈으로"
+            onClick={onBack}
+            {...tapScale}
+          >
+            <img src="./image/icon/chat/house-simple.svg" alt="" width={24} height={24} />
+          </motion.button>
 
-      <section className="flex-1 overflow-auto px-16 py-28" aria-label="선택한 보고서 목록">
-        <div className="flex align-center justify-between mb-20">
-          <p className="body2-sb-16 color-slate-900">총 <strong className="color-blue-500">{reports.length}</strong> 건</p>
-          <div className="flex align-center gap-10">
-            <input
-              id="report-select-all"
-              ref={selectAllRef}
-              className="checkbox-basic checkbox-basic-lg"
-              type="checkbox"
-              checked={isAllChecked}
-              onChange={onToggleAll}
-            />
-            <label htmlFor="report-select-all" className="body2-m-16 color-slate-900 cursor-pointer">
-              전체 선택
-            </label>
-          </div>
+          <div className="chat-rail__divider" aria-hidden="true" />
+
+          <motion.button
+            type="button"
+            className={`chat-rail__icon-btn${isOpen ? " is-active" : ""}`}
+            aria-label={isOpen ? "보고서 목록 닫기" : "보고서 목록 열기"}
+            aria-expanded={isOpen}
+            onMouseEnter={() => setIsDocHover(true)}
+            onMouseLeave={() => setIsDocHover(false)}
+            onClick={() => {
+              setIsDocHover(false);
+              onTogglePanel();
+            }}
+            {...tapScale}
+          >
+            <img src="./image/icon/chat/sticky-note-text.svg" alt="" width={24} height={24} />
+            <span className="chat-rail__badge">{reports.length}</span>
+          </motion.button>
         </div>
+      </nav>
 
-        <ul className="flex flex-col gap-8">
-          {reports.map((report) => {
-            const isChecked = activeReportIds.includes(report.id);
-            const isMenuOpen = menuReportId === report.id;
-            const showAction = hoveredReportId === report.id || isMenuOpen;
-            return (
-              <li
-                key={report.id}
-                className="relative"
-                onMouseEnter={() => setHoveredReportId(report.id)}
-                onMouseLeave={() => {
-                  setHoveredReportId(null);
-                  setMenuReportId((currentId) => (currentId === report.id ? null : currentId));
-                }}
+      {/* 서류 아이콘 호버 시 다크 미니 팝업 (Figma 245:5751) */}
+      <AnimatePresence>
+        {!isOpen && isDocHover && reports.length > 0 && (
+          <motion.div
+            key="chat-rail-mini-popup"
+            className="chat-rail__mini-popup"
+            role="tooltip"
+            initial={{ opacity: 0, x: -6 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -6 }}
+            transition={{ duration: 0.14 }}
+          >
+            {reports.map((report) => (
+              <div key={report.id} className="chat-rail__mini-popup-item">
+                {report.title}
+              </div>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 서류 아이콘 클릭 시 열리는 300px 보고서 목록 패널 (Figma 245:5550, 245:6419) */}
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.aside
+            key="chat-nav-panel"
+            className="chat-nav-panel"
+            aria-label="선택한 보고서 목록"
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 300, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={springSoft}
+          >
+            <header className="chat-nav-panel__header">
+              <h2 className="chat-nav-panel__title">
+                <span>보고서 목록</span>
+                <span>
+                  <span className="chat-nav-panel__count">{reports.length}</span> 건
+                </span>
+              </h2>
+              <button
+                type="button"
+                className="chat-nav-panel__close"
+                aria-label="보고서 목록 닫기"
+                onClick={onClosePanel}
               >
-                <div
-                  className={`${showAction ? "bg-blue-50" : "bg-white"} border ${isChecked ? "border-blue-500" : "border-slate-300"} radius-md-8 px-16 flex align-center justify-between py-10`}
-                >
-                  <label
-                    htmlFor={`report-select-${report.id}`}
-                    className="body2-m-16 color-slate-900 text-nowrap flex-1 cursor-pointer"
-                    style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", marginRight: showAction ? "4.4rem" : "1.6rem" }}
-                  >
-                    {report.title}
-                  </label>
-                  <input
-                    id={`report-select-${report.id}`}
-                    className="checkbox-basic checkbox-basic-lg"
-                    type="checkbox"
-                    checked={isChecked}
-                    onChange={() => onToggleReport(report.id)}
-                  />
-                </div>
-                <motion.button
-                  className="flex align-center justify-center radius-md-8"
-                  type="button"
-                  aria-label={`${report.title} 메뉴 열기`}
-                  aria-haspopup="menu"
-                  aria-expanded={isMenuOpen}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setMenuReportId((currentId) => (currentId === report.id ? null : report.id));
-                  }}
-                  animate={{ opacity: showAction ? 1 : 0 }}
-                  transition={{ duration: 0.16 }}
-                  style={{
-                    position: "absolute",
-                    top: "calc(50% - 1.4rem)",
-                    right: "5.2rem",
-                    width: "2.8rem",
-                    height: "2.8rem",
-                    padding: 0,
-                    border: "none",
-                    background: "transparent",
-                    cursor: "pointer",
-                    pointerEvents: showAction ? "auto" : "none",
-                  }}
-                >
-                  <i
-                    aria-hidden="true"
-                    style={{
-                      width: "2.4rem",
-                      height: "2.4rem",
-                      background: "url('./image/icon/details-vertical-stroke.svg') center / contain no-repeat",
-                    }}
-                  ></i>
-                </motion.button>
-                {isMenuOpen && (
-                  <motion.div
-                    className="absolute bg-white border border-slate-200 radius-md-8 shadow-lg z-index-4 p-4"
-                    role="menu"
-                    aria-label={`${report.title} 작업`}
-                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                    transition={{ duration: 0.16 }}
-                    style={{ top: "3.8rem", right: "4.4rem" }}
-                  >
-                    <motion.button
-                      className="transparent-button-32 flex align-center justify-center px-12"
-                      type="button"
-                      role="menuitem"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onRemoveReport(report.id);
-                        setMenuReportId(null);
-                      }}
-                      disabled={reports.length <= 1}
-                      style={{ minWidth: "6.4rem", opacity: reports.length <= 1 ? 0.45 : 1 }}
-                      {...tapScale}
-                    >
-                      <span className="body2-m-16 color-red-500">삭제</span>
-                    </motion.button>
-                  </motion.div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+                <img src="./image/icon/chat/panel-close.svg" alt="" width={30} height={30} />
+              </button>
+            </header>
 
-      <ResizeHandle
-        side="right"
-        label="보고서 패널 너비 조절"
-        active={isResizing}
-        hovered={isResizeHover}
-        onPointerDown={onResizeStart}
-        onMouseEnter={onResizeEnter}
-        onMouseLeave={onResizeLeave}
-      />
-    </motion.aside>
+            <ul className="chat-nav-panel__list">
+              {reports.map((report) => {
+                const isFocused = focusedReportId === report.id;
+                const isDeleting = pendingDeleteReport?.id === report.id;
+                const isTrashActive = isDeleting || hoveredTrashId === report.id;
+
+                return (
+                  <li
+                    key={report.id}
+                    className={`chat-nav-item${isFocused ? " is-active" : ""}${isDeleting ? " is-deleting" : ""}`}
+                    onMouseMove={(event) => handleItemMouseMove(event, report)}
+                    onMouseLeave={() => setTooltip(null)}
+                  >
+                    <button
+                      type="button"
+                      className="chat-nav-item__main"
+                      onClick={() => onSelectReport(report.id)}
+                    >
+                      <span className="chat-nav-item__pin" aria-hidden="true">
+                        <img src="./image/icon/chat/location-pin-line.svg" alt="" width={18} height={18} />
+                      </span>
+                      <span className="chat-nav-item__label">{report.title}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="chat-nav-item__delete"
+                      aria-label={`${report.title} 삭제`}
+                      onMouseEnter={() => {
+                        setHoveredTrashId(report.id);
+                        setTooltip(null);
+                      }}
+                      onMouseLeave={() => setHoveredTrashId((cur) => (cur === report.id ? null : cur))}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setTooltip(null);
+                        setPendingDeleteReport(report);
+                      }}
+                    >
+                      <img
+                        src={isTrashActive ? "./image/icon/chat/trash-simple-active.svg" : "./image/icon/chat/trash-simple.svg"}
+                        alt=""
+                        width={24}
+                        height={24}
+                      />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* 리스트 항목 호버 시 전체 보고서명 다크 툴팁 (Figma 245:6419) */}
+      {isOpen && tooltip && !pendingDeleteReport && (
+        <div
+          className="chat-nav-tooltip"
+          style={{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }}
+          role="tooltip"
+        >
+          {tooltip.title}
+        </div>
+      )}
+
+      {/* 삭제 아이콘 클릭 시 상단 중앙 확인 모달 (Figma 245:6185) */}
+      <AnimatePresence>
+        {pendingDeleteReport && (
+          <motion.div
+            key="chat-delete-modal"
+            className="chat-delete-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="보고서 삭제 확인"
+            initial={{ opacity: 0, y: -12, x: "-50%" }}
+            animate={{ opacity: 1, y: 0, x: "-50%" }}
+            exit={{ opacity: 0, y: -12, x: "-50%" }}
+            transition={{ duration: 0.16 }}
+          >
+            <p className="chat-delete-modal__message">
+              {pendingDeleteReport.title}을 삭제하시겠습니까?
+            </p>
+            <div className="chat-delete-modal__actions">
+              <button
+                type="button"
+                className="chat-delete-modal__btn chat-delete-modal__btn--cancel"
+                onClick={() => setPendingDeleteReport(null)}
+              >
+                아니오
+              </button>
+              <button
+                type="button"
+                className="chat-delete-modal__btn chat-delete-modal__btn--confirm"
+                onClick={handleConfirmDelete}
+              >
+                예
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

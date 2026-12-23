@@ -1,11 +1,32 @@
 import type { Report } from "../report-search/types";
 
+export type ChatCitation = {
+  reportId: string;
+  reportTitle: string;
+  page: string;
+  pageLabel: string;
+  score: number;
+  imageUrl: string;
+  highlight?: string;
+};
+
+export type CompareReportAnswer = {
+  reportId: string;
+  title: string;
+  answer: string;
+  citations: ChatCitation[];
+};
+
 export type ChatMessage = {
   id: number;
   role: "assistant" | "user";
   text: string;
   imageUrl?: string;
+  loading?: boolean;
+  isError?: boolean;
   hasEvidence?: boolean;
+  citations?: ChatCitation[];
+  compareReports?: CompareReportAnswer[];
   drawingCandidates?: DrawingCandidate[];
 };
 
@@ -59,6 +80,9 @@ export type MapDocument = {
 export type RightPanelMode = "none" | "source" | "map";
 
 export type ChatPageProps = {
+  sessionId?: string;
   reports: Report[];
+  initialMessages?: ChatMessage[];
+  onSessionChange?: (reportIds: number[], messages: ChatMessage[]) => void;
   onBack: () => void;
 };

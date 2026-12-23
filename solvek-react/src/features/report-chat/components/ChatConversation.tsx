@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
 import { answerFacts } from "../data";
-import type { ChatMessage, DrawingCandidate } from "../types";
+import type { ChatCitation, ChatMessage, DrawingCandidate } from "../types";
 import { springSnappy, springSoft, tapScale } from "../../report-search/motionConfig";
 import { ChatAttachPreview } from "./ChatAttachPreview";
 import type { Report } from "../../report-search/types";
@@ -10,6 +10,7 @@ import type { Report } from "../../report-search/types";
 type AttachedImage = {
   url: string;
   name: string;
+  file: File;
 };
 
 type ChatConversationProps = {
@@ -19,14 +20,37 @@ type ChatConversationProps = {
   messages: ChatMessage[];
   suggestionLabels: string[];
   message: string;
+  isSending?: boolean;
+  onBack: () => void;
   onMessageChange: (value: string) => void;
-  onSend: (text: string, imageUrl?: string) => void;
-  onOpenSource: () => void;
+  onSend: (text: string, imageUrl?: string, imageFile?: File) => void;
+  onOpenSource: (citation?: ChatCitation) => void;
   onOpenMap: (candidate?: DrawingCandidate) => void;
 };
 
+function renderFormattedText(text: string) {
+  return text.split("\n").map((line, lineIdx, arr) => {
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    return (
+      <span key={lineIdx}>
+        {parts.map((part, idx) =>
+          part.startsWith("**") && part.endsWith("**") ? (
+            <strong key={idx} style={{ fontWeight: 600 }}>
+              {part.slice(2, -2)}
+            </strong>
+          ) : (
+            <span key={idx}>{part}</span>
+          ),
+        )}
+        {lineIdx < arr.length - 1 && <br />}
+      </span>
+    );
+  });
+}
+
 const ATTACHED_PLACEHOLDER = "이 이미지가 보고서 어디에 나오는지 찾아줘";
-const DEFAULT_PLACEHOLDER = "보고서명, 유적명, 지역, 유물명으로 검색하기";
+const DEFAULT_PLACEHOLDER = "보고서명, 유적명, 지역, 유물명으로 질문하기";
+const AGENT_MODES = ["Agent", "요약 모드", "비교 모드"] as const;
 
 export function ChatConversation({
   reportTitle,
@@ -35,6 +59,8 @@ export function ChatConversation({
   messages,
   suggestionLabels,
   message,
+  isSending = false,
+  onBack,
   onMessageChange,
   onSend,
   onOpenSource,
@@ -42,22 +68,23 @@ export function ChatConversation({
 }: ChatConversationProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
+  const [agentMode, setAgentMode] = useState<(typeof AGENT_MODES)[number]>("Agent");
+  const [isAgentMenuOpen, setIsAgentMenuOpen] = useState(false);
   const dragCounterRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const canAttach = selectedCount > 0;
 
   useEffect(() => {
-    return () => {
-      if (attachedImage?.url) URL.revokeObjectURL(attachedImage.url);
-    };
-  }, [attachedImage]);
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
 
   const acceptImageFile = (file: File) => {
     if (!file.type.startsWith("image/")) return;
 
     setAttachedImage((current) => {
       if (current?.url) URL.revokeObjectURL(current.url);
-      return { url: URL.createObjectURL(file), name: file.name };
+      return { url: URL.createObjectURL(file), name: file.name, file };
     });
 
     if (!message.trim()) {
@@ -126,14 +153,15 @@ export function ChatConversation({
 
   const handleFormSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!canAttach) return;
+    if (!canAttach || isSending) return;
 
     const text = message.trim();
     const imageUrl = attachedImage?.url;
+    const imageFile = attachedImage?.file;
 
     if (!text && !imageUrl) return;
 
-    onSend(text || ATTACHED_PLACEHOLDER, imageUrl);
+    onSend(text || ATTACHED_PLACEHOLDER, imageUrl, imageFile);
     setAttachedImage(null);
     onMessageChange("");
   };
@@ -162,39 +190,52 @@ export function ChatConversation({
         )}
       </AnimatePresence>
 
-      <header className="px-24 py-24">
-        <h1 className="body2-sb-16 color-slate-900">
-          {reportTitle}{selectedCount > 1 ? " 외 " : " "}
-          <strong className="color-blue-500">{selectedCount}건</strong>
+      <header className="chat-topbar">
+        <button
+          type="button"
+          className="chat-topbar__back"
+          aria-label="이전 화면으로"
+          onClick={onBack}
+        >
+          <img src="./image/icon/chat/arrow-left.svg" alt="" width={24} height={24} />
+        </button>
+        <h1 className="chat-topbar__title">
+          <span className="chat-topbar__title-text">
+            {reportTitle}
+            {selectedCount > 1 ? " 외" : ""}
+          </span>
+          <span className="chat-topbar__title-count">
+            <strong>{selectedCount > 1 ? selectedCount - 1 : selectedCount}</strong> 건
+          </span>
         </h1>
       </header>
 
       <div className="flex-1 overflow-auto flex justify-center">
-        <div className="w-full px-16" style={{ maxWidth: "76.4rem", paddingTop: "3.2rem" }}>
+        <div className="w-full px-16" style={{ maxWidth: "76.4rem", paddingTop: "3.6rem" }}>
           {selectedCount === 0 ? (
             <div className="text-center" style={{ paddingTop: "12rem" }}>
               <p className="body2-sb-16 color-slate-900 mb-8">보고서를 선택해주세요</p>
-              <p className="body2-r-16 color-slate-500">왼쪽 목록에서 대화할 보고서를 1건 이상 선택해야 합니다.</p>
+              <p className="body2-r-16 color-slate-500">보고서를 1건 이상 선택해야 대화할 수 있습니다.</p>
             </div>
           ) : (
             <>
-              <p className="body3-r-14 color-slate-500 mb-8 text-left">
-                선택한 보고서는 총 {selectedCount} 건 입니다.
+              <p className="body3-r-14 color-slate-700 mb-8 text-left">
+                선택한 보고서는 총 {selectedCount} 건 입니다. 최대 2건까지 대화할 수 있어요.
               </p>
               <p className="body2-m-16 color-slate-900 mb-24 text-left">도움이 필요한가요?</p>
 
               {messages.length === 0 ? (
-                <div className="border border-slate-300 radius-md-8 bg-white overflow-hidden w-fit flex flex-col">
-                  {suggestionLabels.map((label, index) => (
+                <div className="chat-suggestion-list">
+                  {suggestionLabels.map((label) => (
                     <motion.button
                       key={label}
-                      className={index === 0 ? "justify-start px-16 py-12 border-slate-200" : "justify-start px-16 py-12 border-t border-slate-200"}
+                      className="chat-suggestion-item"
                       type="button"
+                      disabled={isSending}
                       onClick={() => onSend(label)}
-                      style={{ borderRadius: 0 }}
                       {...tapScale}
                     >
-                      <span className="body2-r-16 color-slate-900">{label}</span>
+                      {label}
                     </motion.button>
                   ))}
                 </div>
@@ -216,25 +257,87 @@ export function ChatConversation({
                         }
                         style={{ maxWidth: "64rem" }}
                       >
-                        {item.text && <p className="body2-r-16 color-slate-900 line-160">{item.text}</p>}
+                        {item.loading ? (
+                          <div className="flex align-center gap-8 body2-r-16 color-slate-500">
+                            <span>답변을 생성하고 있습니다...</span>
+                          </div>
+                        ) : (
+                          item.text && (
+                            <p
+                              className={`body2-r-16 line-160 ${item.isError ? "color-red-500" : "color-slate-900"}`}
+                              style={{ whiteSpace: "pre-wrap" }}
+                            >
+                              {renderFormattedText(item.text)}
+                            </p>
+                          )
+                        )}
                         {item.role === "user" && item.imageUrl && (
                           <div className="chat-message-image">
                             <img src={item.imageUrl} alt="첨부 이미지" />
                           </div>
                         )}
-                        {item.role === "assistant" && item.hasEvidence && (
-                          <EvidenceSummary activeReports={activeReports} onOpenSource={onOpenSource} onOpenMap={onOpenMap} />
+                        {item.role === "assistant" && item.compareReports && item.compareReports.length > 0 && (
+                          <div className="mt-16 flex flex-col gap-12">
+                            {item.compareReports.map((sub) => (
+                              <div key={sub.reportId} className="border border-slate-200 radius-md-8 bg-slate-50 px-16 py-12">
+                                <p className="body3-sb-14 color-slate-900 mb-6">{sub.title}</p>
+                                <p className="body3-r-14 color-slate-700 line-160" style={{ whiteSpace: "pre-wrap" }}>
+                                  {renderFormattedText(sub.answer)}
+                                </p>
+                                {sub.citations.length > 0 && (
+                                  <div className="flex flex-wrap gap-6 mt-8">
+                                    {sub.citations.map((citation) => (
+                                      <button
+                                        key={`${citation.reportId}-${citation.page}`}
+                                        type="button"
+                                        className="border border-slate-300 bg-white radius-sm-6 px-10 py-4 body5-m-12 color-blue-500"
+                                        onClick={() => onOpenSource(citation)}
+                                      >
+                                        원문 {citation.pageLabel} ({citation.score}%)
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {item.role === "assistant" && !item.compareReports?.length && item.citations && item.citations.length > 0 && (
+                          <div className="flex flex-wrap align-center gap-8 mt-12">
+                            {item.citations.map((citation) => (
+                              <button
+                                key={`${citation.reportId}-${citation.page}`}
+                                type="button"
+                                className="border border-slate-300 bg-white radius-sm-6 px-12 py-6 body4-m-13 color-slate-700 flex align-center gap-6"
+                                onClick={() => onOpenSource(citation)}
+                              >
+                                <span>원문 {citation.pageLabel}</span>
+                                <span className="color-blue-500">{citation.score}%</span>
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              className="border border-slate-300 bg-white radius-sm-6 px-12 py-6 body4-m-13 color-slate-700"
+                              onClick={() => onOpenMap()}
+                            >
+                              지도 보기
+                            </button>
+                          </div>
+                        )}
+                        {item.role === "assistant" && item.hasEvidence && !item.citations?.length && (
+                          <EvidenceSummary activeReports={activeReports} onOpenSource={() => onOpenSource()} onOpenMap={onOpenMap} />
                         )}
                         {item.role === "assistant" && item.drawingCandidates && (
                           <DrawingCandidateSummary
                             candidates={item.drawingCandidates}
-                            onOpenSource={onOpenSource}
+                            onOpenSource={() => onOpenSource()}
                             onOpenMap={onOpenMap}
                           />
                         )}
                       </div>
                     </motion.div>
                   ))}
+                  <div ref={messagesEndRef} />
                 </div>
               )}
             </>
@@ -243,7 +346,11 @@ export function ChatConversation({
       </div>
 
       <form className="px-24 pb-24 flex justify-center" onSubmit={handleFormSubmit}>
-        <div className="w-full" style={{ maxWidth: "76.4rem" }}>
+        <div className="chat-compose-wrap">
+          <p className="chat-compose-hint">
+            예: 두 보고서의 조사 위치를 비교해줘 &nbsp;&nbsp;|&nbsp;&nbsp; A 보고서의 주요 유물은?
+          </p>
+
           <label className="blind" htmlFor="chat-file-attach">
             파일 첨부
           </label>
@@ -256,66 +363,90 @@ export function ChatConversation({
             onChange={handleFileInputChange}
           />
 
-          {attachedImage ? (
-            <div className="search-62 search-62--with-attach px-16 bg-white">
+          <div className="chat-compose-box">
+            {attachedImage && (
               <ChatAttachPreview url={attachedImage.url} name={attachedImage.name} onRemove={removeAttachedImage} />
-              <div className="chat-compose__footer">
-                <label className="blind" htmlFor="chat-message-input">
-                  채팅 메시지
-                </label>
-                <input
-                  id="chat-message-input"
-                  className="chat-compose__field main-search__input body2-r-16"
-                  type="text"
-                  value={message}
-                  onChange={(event) => onMessageChange(event.target.value)}
-                  placeholder={ATTACHED_PLACEHOLDER}
-                />
-                <div className="chat-compose__actions">
-                  <motion.button
-                    className="transparent-button-32 flex align-center justify-center"
-                    type="button"
-                    aria-label="파일 첨부"
-                    disabled={!canAttach}
-                    onClick={() => fileInputRef.current?.click()}
-                    {...tapScale}
-                  >
-                    <i className="file-attach-icon" aria-hidden="true"></i>
-                  </motion.button>
-                  <motion.button className="transparent-button-32 flex align-center justify-center" type="submit" aria-label="검색" {...tapScale}>
-                    <i className="searchbar-search-icon" aria-hidden="true"></i>
-                  </motion.button>
-                </div>
+            )}
+
+            <label className="blind" htmlFor="chat-message-input">
+              채팅 메시지
+            </label>
+            <textarea
+              id="chat-message-input"
+              className="chat-compose-textarea"
+              rows={2}
+              value={message}
+              onChange={(event) => onMessageChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  handleFormSubmit(event);
+                }
+              }}
+              placeholder={attachedImage ? ATTACHED_PLACEHOLDER : DEFAULT_PLACEHOLDER}
+            />
+
+            <div className="chat-compose-toolbar">
+              <div className="chat-compose-toolbar__left">
+                <button
+                  type="button"
+                  className={`chat-agent-pill${isAgentMenuOpen ? " is-open" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={isAgentMenuOpen}
+                  onClick={() => setIsAgentMenuOpen((open) => !open)}
+                >
+                  <span>{agentMode}</span>
+                  <img
+                    className="chat-agent-pill__caret"
+                    src="./image/icon/chat/chevron-down.svg"
+                    alt=""
+                    width={8}
+                    height={4}
+                  />
+                </button>
+
+                {isAgentMenuOpen && (
+                  <div className="chat-agent-menu" role="menu">
+                    {AGENT_MODES.map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="menuitem"
+                        className={`chat-agent-menu__item${agentMode === mode ? " is-selected" : ""}`}
+                        onClick={() => {
+                          setAgentMode(mode);
+                          setIsAgentMenuOpen(false);
+                        }}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <motion.button
+                  className="chat-compose-file-btn"
+                  type="button"
+                  aria-label="파일 첨부"
+                  disabled={!canAttach || isSending}
+                  onClick={() => fileInputRef.current?.click()}
+                  {...tapScale}
+                >
+                  <img src="./image/icon/chat/file-add.svg" alt="" width={26} height={26} />
+                </motion.button>
               </div>
-            </div>
-          ) : (
-            <div className="search-62 flex align-center px-16 bg-white gap-8">
-              <label className="blind" htmlFor="chat-message-input">
-                채팅 메시지
-              </label>
-              <input
-                id="chat-message-input"
-                className="main-search__input body2-r-16 flex-1"
-                type="search"
-                value={message}
-                onChange={(event) => onMessageChange(event.target.value)}
-                placeholder={DEFAULT_PLACEHOLDER}
-              />
+
               <motion.button
-                className="transparent-button-32 flex align-center justify-center"
-                type="button"
-                aria-label="파일 첨부"
-                disabled={!canAttach}
-                onClick={() => fileInputRef.current?.click()}
+                className="chat-compose-send-btn"
+                type="submit"
+                aria-label="질문 전송"
+                disabled={!canAttach || isSending || (!message.trim() && !attachedImage)}
                 {...tapScale}
               >
-                <i className="file-attach-icon" aria-hidden="true"></i>
-              </motion.button>
-              <motion.button className="transparent-button-32 flex align-center justify-center" type="submit" aria-label="검색" {...tapScale}>
-                <i className="searchbar-search-icon" aria-hidden="true"></i>
+                <img src="./image/icon/chat/arrow-up.svg" alt="" width={16} height={16} />
               </motion.button>
             </div>
-          )}
+          </div>
         </div>
       </form>
     </div>

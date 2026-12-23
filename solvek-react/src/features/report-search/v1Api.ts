@@ -49,7 +49,7 @@ function pickGeoReports(data: ReportsResponse | V1Report[]): V1Report[] {
 export async function fetchReportsWithGeo(signal?: AbortSignal): Promise<V1Report[]> {
   if (geoCache) return geoCache;
   if (!geoInflight) {
-    geoInflight = fetch(`${V1_ORIGIN}/api/v1/reports`)
+    geoInflight = fetch("/api/v1/reports")
       .then(async response => {
         if (!response.ok) throw new Error(`reports ${response.status}`);
         const data = (await response.json()) as ReportsResponse | V1Report[];
@@ -57,7 +57,7 @@ export async function fetchReportsWithGeo(signal?: AbortSignal): Promise<V1Repor
         return geoCache;
       })
       .catch(() => {
-        // 다른 PC(LAN IP)에서 CORS가 막히거나 백엔드에 닿지 않을 때는 번들된 최신 스냅샷으로 표시한다.
+        // 프록시나 백엔드에 닿지 않을 때는 번들된 최신 스냅샷으로 표시한다.
         geoCache = pickGeoReports(fallbackReports as unknown as ReportsResponse | V1Report[]);
         return geoCache;
       })
