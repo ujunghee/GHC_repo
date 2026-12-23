@@ -4,7 +4,7 @@
   "private": true,
   "source": "index.html",
   "scripts": {
-    "dev": "parcel serve index.html --host 127.0.0.1 --no-cache",
+    "dev": "parcel serve index.html --host 0.0.0.0 --no-cache",
     "dev:5173": "parcel serve index.html --host 127.0.0.1 --port 5173 --no-cache",
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && parcel build index.html --dist-dir dist --public-url ./ --no-cache && node scripts/normalize-dist.mjs"

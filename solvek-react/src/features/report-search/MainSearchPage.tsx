@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { EmptyState } from "./components/ReportSearchSections";
-import { AppliedFilters, ChatStartBar, FacetedFilters, MainHeader, MAX_SELECTED_REPORTS, RecentReportsSide, ReportList, SearchSkeleton, HeroSearch, SelectedReportsPanel, SelectionLimitToast, SortSelect, type AppliedChip, type Filters } from "./components/MainSearchSections";
+import { AppliedFilters, ChatStartBar, FacetedFilters, MainHeader, MAX_SELECTED_REPORTS, RecentReportsSide, ReportList, SearchSkeleton, HeroSearch, SelectedReportsPanel, SelectionLimitToast, SortSelect, type AppliedChip, type Filters, type RecentChatEntry } from "./components/MainSearchSections";
 import { MapPageView } from "./components/MapPageView";
 import { fadeEase } from "./motionConfig";
 import { reportData } from "./data";
@@ -11,10 +11,23 @@ const TOAST_MS = 2400;
 const RECENT_KEY = "report-main-recent";
 const RECENT_MAX = 20;
 
-function readRecent(): number[] {
+type RecentSession = { key: string; ids: number[] };
+
+function readRecent(): RecentSession[] {
   try {
     const raw = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? "[]");
-    return Array.isArray(raw) ? raw.filter((id): id is number => typeof id === "number") : [];
+    if (!Array.isArray(raw)) return [];
+    const sessions: RecentSession[] = [];
+    raw.forEach(item => {
+      // 기존 단일 number[] 저장 포맷도 자동 호환한다.
+      if (typeof item === "number") {
+        sessions.push({ key: String(item), ids: [item] });
+      } else if (item && Array.isArray(item.ids)) {
+        const ids = Array.from(new Set(item.ids.filter((id: unknown): id is number => typeof id === "number")));
+        if (ids.length) sessions.push({ key: ids.join(","), ids });
+      }
+    });
+    return sessions;
   } catch {
     return [];
   }
@@ -30,7 +43,7 @@ export function MainSearchPage({ onStartChat }: { onStartChat?: (ids: number[]) 
   const [sort, setSort] = useState("newest");
   const [selected, setSelected] = useState<number[]>([]);
   const [focusReportId, setFocusReportId] = useState<number | null>(null);
-  const [recent, setRecent] = useState<number[]>(readRecent);
+  const [recent, setRecent] = useState<RecentSession[]>(readRecent);
   const [limitToast, setLimitToast] = useState(false);
   const toastTimer = useRef<number | null>(null);
   const selectedRef = useRef<number[]>([]);
@@ -182,7 +195,7 @@ export function MainSearchPage({ onStartChat }: { onStartChat?: (ids: number[]) 
     rememberRecent(ids);
     onStartChat?.(ids);
   };
-  const saveRecent = (next: number[]) => {
+  const saveRecent = (next: RecentSession[]) => {
     // 채팅 화면으로 바로 넘어가며 이 페이지가 언마운트되므로 상태 갱신을 기다리지 않고 즉시 저장한다.
     try {
       window.localStorage.setItem(RECENT_KEY, JSON.stringify(next));
@@ -191,25 +204,37 @@ export function MainSearchPage({ onStartChat }: { onStartChat?: (ids: number[]) 
     }
     setRecent(next);
   };
-  const rememberRecent = (ids: number[]) => saveRecent([...ids, ...recent.filter(item => !ids.includes(item))].slice(0, RECENT_MAX));
-  const removeRecent = (id: number) => saveRecent(recent.filter(item => item !== id));
-  const clearRecent = () => saveRecent([]);
-  const recentReports = useMemo(() => recent.map(id => reportData.find(report => report.id === id)).filter((report): report is (typeof reportData)[number] => !!report), [recent]);
-  const pickRecent = (id: number) => {
-    if (!shownReports.some(report => report.id === id)) {
-      setQuery("");
-      setKeyword("");
-      setFilters(emptyFilters());
-    }
-    setFocusReportId(id);
+  const rememberRecent = (ids: number[]) => {
+    const uniqueIds = Array.from(new Set(ids));
+    if (!uniqueIds.length) return;
+    const key = uniqueIds.join(",");
+    saveRecent([{ key, ids: uniqueIds }, ...recent.filter(item => item.key !== key)].slice(0, RECENT_MAX));
   };
+  const removeRecent = (key: string) => saveRecent(recent.filter(item => item.key !== key));
+  const clearRecent = () => saveRecent([]);
+  const recentEntries = useMemo<RecentChatEntry[]>(() => recent.map(session => {
+    const reports = session.ids
+      .map(id => reportData.find(report => report.id === id))
+      .filter((report): report is (typeof reportData)[number] => !!report);
+    if (!reports.length) return null;
+    const first = reports[0];
+    const extraCount = reports.length - 1;
+    return {
+      key: session.key,
+      ids: reports.map(report => report.id),
+      title: first.title,
+      suffix: extraCount > 0 ? `외 ${extraCount}건` : "",
+      titles: reports.map(report => report.title),
+    };
+  }).filter((entry): entry is RecentChatEntry => !!entry), [recent]);
+  const pickRecent = (ids: number[]) => startChat(ids);
   return (
       <main className="report-main" ref={scrollRef}>
         <SelectionLimitToast open={limitToast} />
         <MainHeader view={view} showSearch={headerSearch} animate={searchMotion} query={query} onQueryChange={changeQuery} onSearch={runSearch} onHome={reset} onMap={() => { scrollRef.current?.scrollTo({ top: 0 }); setView("map"); }} />
         {view === "map" ? <section className="report-main-map" aria-label="유적 지도"><MapPageView onStartChat={startChat} /></section> : <AnimatePresence mode="wait">
           {loading ? <SearchSkeleton key="skeleton" /> : <motion.div key="content" initial={reducedMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={reducedMotion ? undefined : { opacity: 0 }} transition={contentFade}>
-            <RecentReportsSide reports={recentReports} onPick={pickRecent} onRemove={removeRecent} onClear={clearRecent} />
+            <RecentReportsSide entries={recentEntries} onPick={pickRecent} onRemove={removeRecent} onClear={clearRecent} />
             <section className="report-main-hero" aria-label="조사보고서 검색">
               <h1>대화할 조사보고서를 선택하거나 찾아보세요</h1>
               <div ref={searchAnchorRef} className="report-main-search-anchor">

@@ -353,8 +353,8 @@ function createPopupContent(report: NearbyReport, selected: boolean, onToggle: (
 }
 
 // 카드 본문을 누르면 해당 위치로 이동하고, 체크박스만 따로 눌러 선택한다.
-function MapReportCard({ report, keyword, selected, motionOn, onToggle, onLocate }: { report: NearbyReport; keyword: string; selected: boolean; motionOn: boolean; onToggle: () => void; onLocate: () => void }) {
-  return <div className={`report-map-card${selected ? " is-selected" : ""}`}>
+function MapReportCard({ report, keyword, selected, active, motionOn, onToggle, onLocate }: { report: NearbyReport; keyword: string; selected: boolean; active: boolean; motionOn: boolean; onToggle: () => void; onLocate: () => void }) {
+  return <div className={`report-map-card${selected ? " is-selected" : ""}${active ? " is-active" : ""}`}>
     <button type="button" className="report-map-card-check-btn" role="checkbox" aria-checked={selected} aria-label={`${report.displayTitle} 선택`} onClick={onToggle}>
       <motion.span
         className="report-map-card-check-box"
@@ -420,6 +420,15 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
   const areaAbortRef = useRef<AbortController | null>(null);
   const [areaSearching, setAreaSearching] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [activeReportId, setActiveReportId] = useState<string | null>(null);
+  const focusReportInListRef = useRef<((id: string) => void) | null>(null);
+  focusReportInListRef.current = (id: string) => {
+    setActiveReportId(id);
+    window.requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`.report-map-list li[data-report-id="${CSS.escape(id)}"]`);
+      row?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+    });
+  };
   const [sort, setSort] = useState("relevance");
   const [limitToast, setLimitToast] = useState(false);
   const [locateTip, setLocateTip] = useState(false);
@@ -796,6 +805,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
         yAnchor: 0.875,
       });
       marker.getElement().addEventListener("click", () => {
+        focusReportInListRef.current?.(report.id);
         const pin = marker.getElement().querySelector(".report-map-marker-pin");
         if (!pin || reducedMotion) return;
         pin.classList.remove("is-popping");
@@ -909,11 +919,29 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
     loadNearby(DEFAULT_CENTER, label, false);
   };
 
+  const fallbackToIpLocation = (persistDecision: boolean) => {
+    fetch("https://ipwho.is/")
+      .then(response => (response.ok ? response.json() : null))
+      .then((data: { success?: boolean; latitude?: number; longitude?: number } | null) => {
+        const next: [number, number] =
+          data?.success && typeof data.latitude === "number" && typeof data.longitude === "number"
+            ? [data.latitude, data.longitude]
+            : DEFAULT_CENTER;
+        if (persistDecision) writeLocationPref({ allowed: true });
+        loadNearby(next, "현재 위치 주변", true);
+      })
+      .catch(() => {
+        if (persistDecision) writeLocationPref({ allowed: true });
+        loadNearby(DEFAULT_CENTER, "현재 위치 주변", true);
+      });
+  };
+
   const useCurrentLocation = (persistDecision: boolean) => {
     setAskLocation(false);
     setLoading(true);
-    if (!navigator.geolocation) {
-      useDefaultLocation();
+    // HTTP + 사설 IP(예: 192.168.x.x)에서는 브라우저가 geolocation을 강제 차단하므로 IP 위치로 대체한다.
+    if (!window.isSecureContext || !navigator.geolocation) {
+      fallbackToIpLocation(persistDecision);
       return;
     }
     const onLocated = (position: GeolocationPosition) => {
@@ -931,7 +959,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
         // 데스크톱에서 고정밀(GPS) 요청이 시간 초과될 때는 네트워크/Wi-Fi 위치로 한 번 더 시도한다.
         navigator.geolocation.getCurrentPosition(
           onLocated,
-          () => useDefaultLocation(),
+          () => fallbackToIpLocation(persistDecision),
           { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 },
         );
       },
@@ -1161,7 +1189,7 @@ export function MapPageView({ onStartChat }: { onStartChat?: (ids: number[]) => 
             <ul className="report-map-list">
               {shown.map(report => (
                 <li key={report.id} data-report-id={report.id}>
-                  <MapReportCard report={report} keyword={appliedQuery} selected={selected.includes(report.id)} motionOn={!reducedMotion} onToggle={() => toggleReport(report)} onLocate={() => void flyToReport(report)} />
+                  <MapReportCard report={report} keyword={appliedQuery} selected={selected.includes(report.id)} active={activeReportId === report.id} motionOn={!reducedMotion} onToggle={() => toggleReport(report)} onLocate={() => { setActiveReportId(report.id); void flyToReport(report); }} />
                 </li>
               ))}
             </ul>
