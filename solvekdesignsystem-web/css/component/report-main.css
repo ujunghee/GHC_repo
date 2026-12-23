@@ -139,26 +139,35 @@ html:has(.report-main) #root {
 .report-main-address-list { margin: 0; padding: 8px 0; list-style: none; }
 .report-main-filter-search .report-main-address-list button { display: block; width: 100%; height: auto; padding: 8px 10px; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 1.7; letter-spacing: -.3px; color: var(--slate-900); text-align: left; white-space: nowrap; text-overflow: ellipsis; }
 .report-main-filter-search .report-main-address-list button:hover { background: var(--slate-50); }
-.report-main-loader { display: flex; align-items: center; justify-content: center; }
-.report-main-loader img { display: block; width: 20px; height: 20px; }
 .report-main-list-more { display: flex; justify-content: center; padding: 24px 0 8px; }
 .report-main-map-preview { position: relative; z-index: 0; overflow: hidden; height: 189px; width: 100%; border: 0; border-radius: 4px; padding: 0; background: var(--slate-50); }
-.report-main-map-canvas, .report-main-map-canvas .leaflet-container { width: 100%; height: 100%; cursor: grab; }
+.report-main-map-canvas { width: 100%; height: 100%; cursor: grab; }
+/* 미리보기 지도의 점 마커(Leaflet circleMarker 반지름 5, 흰색 테두리 2와 같은 크기) */
+.report-main-map-dot {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #1A76FF;
+  cursor: pointer;
+}
 .report-main .report-map-marker {
   filter: drop-shadow(0 3px 4px rgba(26, 30, 35, 0.38));
 }
-.leaflet-popup.report-main-map-popup .leaflet-popup-content-wrapper {
-  padding: 0;
+/* 미리보기 지도 팝업 말풍선(카카오 오버레이 안, bubbleClass로 지정) */
+.report-main-map-popup-bubble {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 220px;
+  border: 0;
   border-radius: 4px;
   background: rgba(255, 255, 255, .96);
   box-shadow: 0 1px 4px rgba(15, 23, 42, .14);
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
-.leaflet-popup.report-main-map-popup .leaflet-popup-content {
-  margin: 0;
-  width: max-content !important;
-  max-width: 220px;
-}
-.leaflet-popup.report-main-map-popup .leaflet-popup-tip { background: rgba(255, 255, 255, .96); }
 .report-main-map-popup-body {
   padding: 6px 10px;
   color: #1a1e23;
@@ -307,6 +316,29 @@ html:has(.report-main) #root {
 .report-main-row-check { display: flex; flex: none; align-items: center; justify-content: flex-start; overflow: hidden; min-height: calc(16px * 1.7); }
 .report-main-row-check-box { display: flex; flex: none; align-items: center; justify-content: center; margin-right: 10px; }
 .report-main-row-check-box .checkbox-basic { pointer-events: none; }
+/* Figma 230:5081 — 미선택도 회색 박스 안에 흰 체크를 보여준다. */
+.report-main-row-check-box .checkbox-basic {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background-color: var(--slate-100);
+}
+.report-main-row-check-box .checkbox-basic:checked { background-color: var(--blue-500); }
+.report-main-row-check-box .checkbox-basic:not(:checked)::after,
+.report-main-row-check-box .checkbox-basic:checked:not(:indeterminate)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: 11px;
+  height: 6px;
+  border-left: 1.5px solid var(--white);
+  border-bottom: 1.5px solid var(--white);
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(-45deg);
+  box-sizing: border-box;
+}
 .report-main-row-heading time { flex: none; color: var(--slate-500); }
 .report-main-summary { display: block; color: var(--slate-700); white-space: pre-wrap; overflow-wrap: anywhere; }
 .report-main-row .meta-tag-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -497,14 +529,177 @@ html:has(.report-main) #root {
   .report-main-selected-slot,
   .report-main-selected { display: none; }
 }
+.report-main-recent {
+  position: fixed;
+  top: 52px;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 200px;
+  padding: 16px 0;
+  overflow: visible;
+  border-right: 1px solid var(--slate-100);
+  background: var(--white);
+}
+.report-main-recent.is-overlay { box-shadow: 8px 0 24px rgba(26, 30, 35, .08); }
+.report-main-recent-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px; }
+.report-main-recent-title { margin: 0; color: #000; }
+.report-main .report-main-recent-clear {
+  flex: none;
+  padding: 2px 6px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--slate-400, #8390a2);
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.report-main .report-main-recent-clear:hover {
+  background-color: var(--slate-50);
+  color: var(--slate-400, #8390a2);
+}
+.report-main-recent-tab img { display: block; }
+.report-main .report-main-recent-tab {
+  position: fixed;
+  top: calc(52px + 16px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 4px 6px;
+  border: 1px solid var(--slate-100);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+  background: var(--white);
+  transition: background-color .2s ease;
+}
+.report-main .report-main-recent-tab:hover { background: var(--slate-50); }
+.report-main-recent-list { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.report-main-recent-list li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 16px;
+  transition: background-color .15s ease;
+}
+.report-main .report-main-recent-list li:hover,
+.report-main .report-main-recent-list li:focus-within { background-color: var(--slate-50); }
+.report-main .report-main-recent-list .report-main-recent-name,
+.report-main .report-main-recent-list .report-main-recent-name:hover {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--slate-900);
+  text-align: left;
+  cursor: pointer;
+}
+.report-main-recent-name-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--slate-900, #1a1e23);
+}
+.report-main-recent-extra {
+  flex: none;
+  white-space: nowrap;
+  color: var(--slate-500, #64748b);
+}
+.report-main-recent-tooltip {
+  position: fixed;
+  left: 212px;
+  z-index: 90;
+  background: var(--slate-900, #1a1e23);
+  color: #fff;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: -0.3px;
+  max-width: calc(100vw - 232px);
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(26, 30, 35, 0.2);
+}
+.report-main-recent-tooltip p {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.report-main .report-main-recent-remove,
+.report-main .report-main-recent-remove:hover {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  height: 24px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity .15s ease;
+}
+.report-main-recent-remove img { display: block; flex: none; }
+.report-main-recent-list li:hover .report-main-recent-remove,
+.report-main-recent-list li:focus-within .report-main-recent-remove { width: 24px; opacity: 1; pointer-events: auto; }
+@media (hover: none) { .report-main .report-main-recent-remove { width: 24px; opacity: 1; pointer-events: auto; } }
+/* Figma 493:20649 — 오른쪽 경계선에 마우스를 올리면 선이 3px로 두꺼워지고 클릭하면 사이드바가 접힌다. */
+.report-main .report-main-recent-edge {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  bottom: 0;
+  z-index: 5;
+  width: 12px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.report-main .report-main-recent-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 5px;
+  bottom: 0;
+  width: 0;
+  height: 100%;
+  background: var(--slate-100);
+  transition: width .15s ease;
+}
+.report-main .report-main-recent-edge:hover::after,
+.report-main .report-main-recent-edge:focus-visible::after { width: 3px; }
+
 .report-main-map { flex: 1; min-height: 0; height: auto; position: relative; display: flex; flex-direction: column; }
 .report-main-map-embed { display: flex; flex: 1; min-height: 0; flex-direction: column; position: relative; }
 .report-main-map-canvas--full { flex: 1; min-height: 0; width: 100%; height: 100%; border-radius: 0; }
-.report-main-map-canvas--full .leaflet-container { width: 100%; height: 100%; }
 .report-main-map-embed-meta { position: absolute; left: 16px; bottom: 16px; z-index: 500; margin: 0; padding: 6px 10px; border-radius: 6px; color: var(--slate-500); font-size: 12px; font-weight: 500; line-height: 1.5; letter-spacing: -.3px; background: rgba(255, 255, 255, .92); box-shadow: 0 1px 4px rgba(15, 23, 42, .08); pointer-events: none; }
 
 /* —— Map page (Figma: 위치 동의 / 로딩 / 목록 / 현재위치 툴팁) —— */
 .report-map-page {
+  --map-side-width: 350px;
   position: relative;
   display: flex;
   flex: 1;
@@ -514,24 +709,25 @@ html:has(.report-main) #root {
   background: var(--slate-50);
 }
 .report-map-side {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  flex: none;
-  width: 350px;
+  width: var(--map-side-width);
   height: 100%;
   background: var(--white);
   border-right: 1px solid var(--slate-200);
-  transition: width .24s ease, margin .24s ease, opacity .2s ease;
+  transform: translateX(0);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), visibility 0s linear 0s;
 }
 .report-map-page.is-panel-collapsed .report-map-side {
-  width: 0;
-  margin: 0;
-  opacity: 0;
-  border-right: 0;
-  overflow: hidden;
+  transform: translateX(-100%);
+  visibility: hidden;
   pointer-events: none;
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .26s;
 }
 .report-map-search-wrap {
   position: relative;
@@ -578,10 +774,9 @@ html:has(.report-main) #root {
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  max-height: 360px;
   margin: 0;
   padding: 8px 0;
-  overflow-y: auto;
+  overflow: visible;
   list-style: none;
   border: 1px solid var(--slate-100);
   border-radius: 6px;
@@ -626,6 +821,26 @@ html:has(.report-main) #root {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+.report-map-address-loading { display: flex; align-items: center; justify-content: center; padding: 12px; }
+.apple-spinner { position: relative; display: inline-block; flex: none; color: var(--slate-500); }
+.apple-spinner i {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 5.5%);
+  width: 11%;
+  height: 28%;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: .15;
+  transform-origin: 50% 178%;
+  animation: apple-spinner-fade 1s linear infinite;
+}
+@keyframes apple-spinner-fade {
+  0% { opacity: 1; }
+  100% { opacity: .15; }
+}
+@media (prefers-reduced-motion: reduce) { .apple-spinner i { animation-duration: 3s; } }
+.report-map-search .apple-spinner { color: var(--blue-500); }
 .report-map-address-list mark, .report-map-card mark { background: transparent; color: var(--blue-500); }
 .report-map-side-meta {
   display: flex;
@@ -678,10 +893,24 @@ html:has(.report-main) #root {
   border-radius: 4px;
   background: var(--slate-50);
 }
-.report-map-chat-item-name { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--slate-900); }
+.report-map-chat-item-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--slate-900);
+  text-align: left;
+  cursor: pointer;
+}
+.report-map-chat-item-name:hover { color: var(--blue-500); }
 .report-map-chat-item-name img { display: block; flex: none; }
+
 .report-map-chat-item-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.report-map-chat-item button {
+.report-map-chat-item .report-map-chat-item-remove {
   display: flex;
   flex: none;
   align-items: center;
@@ -693,7 +922,7 @@ html:has(.report-main) #root {
   background: transparent;
   cursor: pointer;
 }
-.report-map-chat-item button img { display: block; }
+.report-map-chat-item .report-map-chat-item-remove img { display: block; }
 .report-main .report-map-chat-button {
   justify-content: center;
   width: 100%;
@@ -701,7 +930,7 @@ html:has(.report-main) #root {
   background: var(--blue-500);
 }
 .report-main .report-map-chat-button:hover { background: var(--blue-600); }
-.report-map-marker-pin { display: block; width: 32px; height: 40px; transform-origin: 50% 87.5%; }
+.report-map-marker-pin { display: block; width: 32px; height: 40px; transform-origin: 50% 87.5%; cursor: pointer; }
 .report-map-marker-pin img { display: block; }
 .report-map-marker-pin.is-popping { animation: report-map-marker-pop .36s cubic-bezier(.22, 1, .36, 1); }
 @keyframes report-map-marker-pop {
@@ -710,24 +939,26 @@ html:has(.report-main) #root {
   75% { transform: scale(.96); }
   100% { transform: scale(1); }
 }
+.report-map-marker-pin .report-map-marker-active { display: none; }
+/* 카카오맵 오버레이의 z-index는 KakaoMarker.setSelected가 관리한다. */
 .report-map-marker.is-selected {
-  z-index: 1000 !important;
-  filter: drop-shadow(0 0 6px rgba(26, 118, 255, .6)) drop-shadow(0 3px 4px rgba(26, 30, 35, .38));
+  filter: drop-shadow(0 0 6px rgba(230, 0, 35, .45)) drop-shadow(0 3px 4px rgba(26, 30, 35, .38));
 }
-.leaflet-popup.report-map-popup .leaflet-popup-content-wrapper {
-  padding: 0;
+.report-map-marker.is-selected .report-map-marker-default { display: none; }
+.report-map-marker.is-selected .report-map-marker-active { display: block; }
+/* 팝업: 카카오 CustomOverlay 안에 있으며, 핀 상단(앵커 35px + 간격 8px)보다 위로 띄운다. */
+.report-map-popup-overlay { transform: translateY(-43px); }
+.report-map-popup-bubble {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
   border: 1px solid var(--slate-500);
   border-radius: 6px;
   background: var(--white);
-  box-shadow: none;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
-.leaflet-popup.report-map-popup .leaflet-popup-content {
-  width: max-content !important;
-  max-width: 280px;
-  margin: 0;
-}
-.leaflet-popup.report-map-popup { margin-bottom: 0; }
-.leaflet-popup.report-map-popup .leaflet-popup-tip-container { display: none; }
 .report-map-popup-body {
   display: flex;
   flex-direction: column;
@@ -739,6 +970,41 @@ html:has(.report-main) #root {
   flex-direction: column;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--slate-200);
+}
+.report-map-popup-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.report-map-popup-check {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.report-map-popup-check img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.report-map-popup-check-active {
+  opacity: 0;
+  transform: scale(.72);
+  transition: opacity .2s ease, transform .2s cubic-bezier(.22, 1, .36, 1);
+}
+.report-map-popup-check.is-selected .report-map-popup-check-active {
+  opacity: 1;
+  transform: scale(1);
 }
 .report-map-popup-head strong { color: #000; }
 .report-map-popup-head span { color: var(--slate-700); }
@@ -757,14 +1023,18 @@ html:has(.report-main) #root {
 .report-map-popup-chat:hover img, .report-map-popup-chat:focus-visible img { transform: translateX(4px); }
 @media (prefers-reduced-motion: reduce) { .report-map-popup-chat img { transition: none; } }
 .report-map-side-body {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: auto;
   margin-top: 4px;
 }
+.report-map-side-body > .report-map-list { flex: none; }
 .report-map-side-loading,
 .report-map-side-empty {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
   min-height: 240px;
@@ -784,25 +1054,48 @@ html:has(.report-main) #root {
   box-shadow: none;
 }
 .report-map-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  position: relative;
   width: 100%;
-  padding: 12px 20px;
   background: transparent;
   text-align: left;
 }
-.report-map-card:hover {
+.report-map-card:hover,
+.report-map-card.is-active {
   background: var(--slate-50);
 }
 .report-map-card-title {
   color: var(--slate-900);
   overflow-wrap: anywhere;
 }
-.report-main .report-map-card { cursor: pointer; font: inherit; }
-.report-map-card-head { display: flex; align-items: center; min-width: 0; }
-.report-map-card-check { min-height: 0; }
-.report-map-card-check-box { position: relative; flex: none; width: 20px; height: 20px; margin-right: 8px; }
+.report-main .report-map-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 20px 12px 48px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.report-map-card-title { display: block; }
+.report-main .report-map-card-check-btn {
+  position: absolute;
+  top: 9.6px;
+  left: 14px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.report-map-card-check-box { position: relative; flex: none; width: 20px; height: 20px; }
 .report-map-card-check-box img { position: absolute; inset: 0; display: block; }
 .report-map-card-full-title { display: block; margin: 0; color: var(--slate-700); overflow-wrap: anywhere; }
 .report-map-card-meta { display: block; margin: 0; color: var(--slate-500); }
@@ -823,41 +1116,64 @@ html:has(.report-main) #root {
 .report-map-panel-toggle {
   position: absolute;
   top: 50%;
-  left: 350px;
+  left: var(--map-side-width);
   z-index: 25;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 60px;
-  padding: 0;
+  padding: 10px 0;
   border: 1px solid var(--slate-200);
   border-left: 0;
   border-radius: 0 6px 6px 0;
   background: var(--white);
+  cursor: pointer;
   transform: translateY(-50%);
-  transition: left .24s ease;
+  transition: left .26s cubic-bezier(.22, 1, .36, 1);
 }
 .report-map-page.is-panel-collapsed .report-map-panel-toggle { left: 0; }
 .report-map-panel-toggle img {
   display: block;
-  width: 16px;
-  height: 16px;
-  transform: rotate(90deg);
+  width: 24px;
+  height: 24px;
+  transform: rotate(180deg);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1);
 }
-.report-map-page.is-panel-collapsed .report-map-panel-toggle img { transform: rotate(-90deg); }
+.report-map-page.is-panel-collapsed .report-map-panel-toggle img { transform: none; }
 .report-map-viewport {
   position: relative;
+  z-index: 0;
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   min-height: 0;
 }
-.report-map-canvas,
-.report-map-canvas .leaflet-container {
+.report-map-canvas {
   width: 100%;
   height: 100%;
 }
+.report-map-canvas-error {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 6px;
+  color: var(--slate-700);
+  background: var(--white);
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+/* 현재 위치 점: 기존 Leaflet 원(반지름 8, 흰색 테두리 3)과 같은 크기 */
 .report-map-user-marker {
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: #1A76FF;
   filter: drop-shadow(0 0 6px rgba(26, 118, 255, .45));
 }
 .report-map-type {
@@ -891,9 +1207,54 @@ html:has(.report-main) #root {
 .report-map-type-thumb--general {
   background: url("../../image/sample/default-map-bg.jpg") center / cover no-repeat;
 }
+.report-map-type-thumb--soft {
+  background: url("../../image/sample/default-map-bg.jpg") center / cover no-repeat;
+  filter: grayscale(100%) brightness(1.08);
+}
 .report-map-type-thumb--satellite {
   background: url("../../image/sample/satellite-map-bg.jpg") center / cover no-repeat;
 }
+.report-map-area-search {
+  position: absolute;
+  left: 50%;
+  bottom: 32px;
+  z-index: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 33px;
+  background: var(--slate-900);
+  color: var(--white, #fff);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: padding 160ms ease, background-color 160ms ease;
+}
+.report-map-area-search:hover { background: var(--slate-800, #2b3038); }
+/* Figma 498:5528 — 로딩 중에는 px:20px py:6px 알약 안에 24x24 loading-02-stroke를 표시한다. */
+.report-map-area-search.is-loading,
+.report-map-area-search.is-loading:hover,
+.report-map-area-search:disabled,
+.report-map-area-search:disabled:hover {
+  padding: 6px 20px;
+  border: 0;
+  border-radius: 33px;
+  background: var(--slate-900);
+  color: var(--white, #fff);
+  cursor: progress;
+}
+.report-map-area-search-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.report-map-area-search-loader .apple-spinner { color: var(--white, #fff); }
+.report-map-area-search:focus-visible { outline: 2px solid var(--blue-500, #1a76ff); outline-offset: 2px; }
 .report-map-controls {
   position: absolute;
   right: 20px;
@@ -926,11 +1287,12 @@ html:has(.report-main) #root {
   white-space: nowrap;
   pointer-events: none;
 }
+/* 헤더(52px)까지 포함한 브라우저 화면 맨 위를 기준으로 띄운다. */
 .report-map-permission {
-  position: absolute;
-  top: 20px;
+  position: fixed;
+  top: 32px;
   left: 50%;
-  z-index: 600;
+  z-index: 2200;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -976,12 +1338,10 @@ html:has(.report-main) #root {
   color: var(--white);
 }
 @media (max-width: 900px) {
-  .report-map-side { width: 300px; }
-  .report-map-panel-toggle { left: 300px; }
+  .report-map-page { --map-side-width: 300px; }
 }
 @media (max-width: 640px) {
-  .report-map-side { width: min(100%, 320px); }
-  .report-map-panel-toggle { left: min(100%, 320px); }
+  .report-map-page { --map-side-width: min(100%, 320px); }
   .report-map-type { top: 12px; right: 12px; }
   .report-map-controls { right: 12px; bottom: 12px; }
 }
@@ -1031,4 +1391,778 @@ html:has(.report-main) #root {
   .report-main-row-heading { gap: 12px; }
   .report-main-skeleton-hero { padding-top: 40px; margin-bottom: 40px; }
   .skeleton-sidebar { display: none; }
+}
+
+/* 반경·거리 실시간 측정 레이어 팝업 및 구간 배지 */
+.report-map-measure-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  overflow: hidden;
+}
+.report-map-measure-badge {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 2px 6px;
+  border: 1.5px solid var(--blue-500);
+  border-radius: 4px;
+  background: var(--white);
+  color: var(--blue-500);
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .12);
+}
+.report-map-measure-popup {
+  position: absolute;
+  min-width: 196px;
+  padding: 12px 14px;
+  border: 1px solid var(--slate-200);
+  border-radius: 6px;
+  background: var(--white);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .16);
+  pointer-events: auto;
+}
+.report-map-measure-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--slate-600);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.report-map-measure-close:hover { color: var(--slate-900); }
+.report-map-measure-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-right: 18px;
+}
+.report-map-measure-list > div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.report-map-measure-list dt {
+  margin: 0;
+  color: var(--slate-700);
+  font-weight: 500;
+}
+.report-map-measure-list dd {
+  margin: 0;
+  color: var(--blue-500);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.report-map-measure-popup.is-radius .report-map-measure-list dd {
+  color: var(--blue-purple-500);
+}
+.report-map-measure-guide {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--slate-200);
+  color: var(--slate-500);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.report-map-measure-guide p { margin: 0; }
+
+/* =========================================================
+   Chat Redesign (Figma 245:5751, 245:5550, 245:6419, 245:6185, 245:10032)
+   ========================================================= */
+.chat-rail {
+  position: relative;
+  width: 6rem;
+  height: 100vh;
+  flex-shrink: 0;
+  background: var(--bg-muted, #f0f1f3);
+  border-right: 1px solid var(--slate-100, #cfd4db);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 2.4rem;
+  z-index: 30;
+}
+
+.chat-rail__stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+  width: 3.6rem;
+}
+
+.chat-rail__icon-btn {
+  position: relative;
+  width: 3.2rem;
+  height: 3.2rem;
+  border: none;
+  background: transparent;
+  padding: 0;
+  border-radius: 0.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.chat-rail__icon-btn:hover,
+.chat-rail__icon-btn.is-active {
+  background: rgba(26, 30, 35, 0.06);
+}
+
+.chat-rail__icon-btn img {
+  width: 2.4rem;
+  height: 2.4rem;
+  display: block;
+}
+
+.chat-rail__divider {
+  width: 100%;
+  height: 1px;
+  background: var(--slate-200, #b8bfca);
+}
+
+.chat-rail__badge {
+  position: absolute;
+  top: -0.4rem;
+  right: -0.5rem;
+  min-width: 1.6rem;
+  height: 1.6rem;
+  padding: 0 0.4rem;
+  border-radius: 10rem;
+  background: var(--blue-500, #1a76ff);
+  color: #fff;
+  font-size: 1.2rem;
+  line-height: 1;
+  font-weight: 400;
+  letter-spacing: -0.03rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.chat-rail__mini-popup {
+  position: fixed;
+  left: 7.2rem;
+  top: 8.5rem;
+  z-index: 60;
+  background: var(--slate-900, #1a1e23);
+  border-radius: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 34rem;
+  box-shadow: 0 8px 20px rgba(26, 30, 35, 0.2);
+  pointer-events: none;
+}
+
+.chat-rail__mini-popup-item {
+  padding: 1rem 1.6rem;
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-nav-panel {
+  position: relative;
+  height: 100vh;
+  flex-shrink: 0;
+  background: #fff;
+  border-right: 1px solid var(--slate-200, #b8bfca);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 20;
+}
+
+.chat-nav-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2rem 0.8rem 2rem 1.6rem;
+  flex-shrink: 0;
+}
+
+.chat-nav-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.8rem;
+  font-weight: 600;
+  line-height: 1.7;
+  letter-spacing: -0.02rem;
+  color: #000;
+  margin: 0;
+}
+
+.chat-nav-panel__count {
+  color: var(--blue-500, #1a76ff);
+}
+
+.chat-nav-panel__close {
+  width: 3rem;
+  height: 3rem;
+  border: none;
+  background: transparent;
+  border-radius: 0.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.chat-nav-panel__close:hover {
+  background: var(--slate-50, #f0f1f3);
+}
+
+.chat-nav-panel__list {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chat-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 1rem 1.6rem;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.chat-nav-item:hover,
+.chat-nav-item.is-active,
+.chat-nav-item.is-deleting {
+  background: var(--slate-50, #f0f1f3);
+}
+
+.chat-nav-item__main {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-nav-item__pin {
+  width: 2.4rem;
+  height: 2.4rem;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-nav-item__pin img {
+  width: 1.8rem;
+  height: 1.8rem;
+  display: block;
+}
+
+.chat-nav-item__label {
+  font-size: 1.6rem;
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: var(--slate-900, #1a1e23);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-nav-item__delete {
+  width: 2.4rem;
+  height: 2.4rem;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.chat-nav-item:hover .chat-nav-item__delete,
+.chat-nav-item.is-active .chat-nav-item__delete,
+.chat-nav-item.is-deleting .chat-nav-item__delete,
+.chat-nav-item__delete:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-nav-item__delete img {
+  width: 2.4rem;
+  height: 2.4rem;
+  display: block;
+}
+
+.chat-nav-tooltip {
+  position: fixed;
+  z-index: 80;
+  background: var(--slate-900, #1a1e23);
+  color: #fff;
+  border-radius: 0.4rem;
+  padding: 0.3rem 0.8rem;
+  font-size: 1.4rem;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: -0.03rem;
+  max-width: 36rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 6px 16px rgba(26, 30, 35, 0.22);
+}
+
+/* 삭제 확인 상단 모달 (Figma 245:6185) */
+.chat-delete-modal {
+  position: fixed;
+  top: 2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1500;
+  background: #fff;
+  border: 1px solid var(--slate-200, #b8bfca);
+  border-radius: 0.6rem;
+  padding: 1.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem;
+  min-width: 26.2rem;
+  max-width: min(44rem, calc(100vw - 3.2rem));
+  box-shadow:
+    0 4px 8px rgba(26, 30, 35, 0.05),
+    0 15px 15px rgba(26, 30, 35, 0.04),
+    0 35px 21px rgba(26, 30, 35, 0.03),
+    0 62px 25px rgba(26, 30, 35, 0.01);
+}
+
+.chat-delete-modal__message {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 500;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: #000;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.chat-delete-modal__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  width: 100%;
+}
+
+.chat-delete-modal__btn {
+  width: 11rem;
+  height: 4.2rem;
+  border-radius: 0.8rem;
+  font-size: 1.6rem;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: -0.03rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.14s ease, background-color 0.14s ease;
+}
+
+.chat-delete-modal__btn--cancel {
+  background: #fff;
+  border: 1px solid var(--slate-500, #64748b);
+  color: var(--slate-500, #64748b);
+}
+
+.chat-delete-modal__btn--cancel:hover {
+  background: var(--slate-50, #f0f1f3);
+}
+
+.chat-delete-modal__btn--confirm {
+  background: var(--blue-500, #1a76ff);
+  border: 1px solid var(--blue-500, #1a76ff);
+  color: #fff;
+}
+
+.chat-delete-modal__btn--confirm:hover {
+  opacity: 0.92;
+}
+
+/* 챗봇 상단 헤더 (Figma 245:5751) */
+.chat-topbar {
+  height: 6.4rem;
+  padding: 1.8rem 2rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-shrink: 0;
+  background: #fff;
+}
+
+.chat-topbar__back {
+  width: 3.2rem;
+  height: 3.2rem;
+  padding: 0.4rem;
+  border: none;
+  background: transparent;
+  border-radius: 0.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.chat-topbar__back:hover {
+  background: var(--slate-50, #f0f1f3);
+}
+
+.chat-topbar__back img {
+  width: 2.4rem;
+  height: 2.4rem;
+  display: block;
+}
+
+.chat-topbar__title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+  font-size: 1.8rem;
+  font-weight: 600;
+  line-height: 1.7;
+  letter-spacing: -0.02rem;
+  color: #000;
+}
+
+.chat-topbar__title-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-topbar__title-count {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--slate-900, #1a1e23);
+}
+
+.chat-topbar__title-count strong {
+  color: var(--blue-500, #1a76ff);
+  font-weight: 600;
+}
+
+/* 추천 질문 카드 (Figma 245:5751) */
+.chat-suggestion-list {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  min-width: 26rem;
+  max-width: 100%;
+  background: #fff;
+  border: 1px solid var(--slate-200, #b8bfca);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+
+.chat-suggestion-item {
+  width: 100%;
+  min-width: 26rem;
+  padding: 1.2rem 1.6rem;
+  border: none;
+  border-bottom: 1px solid var(--slate-200, #b8bfca);
+  background: #fff;
+  text-align: left;
+  font-size: 1.6rem;
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: var(--slate-900, #1a1e23);
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.chat-suggestion-item:last-child {
+  border-bottom: none;
+}
+
+.chat-suggestion-item:hover:not(:disabled) {
+  background: var(--slate-50, #f0f1f3);
+}
+
+.chat-suggestion-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 하단 채팅 입력창 (Figma 245:5751) */
+.chat-compose-wrap {
+  width: 100%;
+  max-width: 76.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.chat-compose-hint {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: var(--slate-500, #64748b);
+}
+
+.chat-compose-box {
+  background: var(--bg-muted, #f0f1f3);
+  border-radius: 0.6rem;
+  padding: 1.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+}
+
+.chat-compose-textarea {
+  width: 100%;
+  min-height: 6rem;
+  max-height: 16rem;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 1.6rem;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: -0.03rem;
+  color: var(--slate-900, #1a1e23);
+}
+
+.chat-compose-textarea::placeholder {
+  color: var(--gray-400, #8a949e);
+}
+
+.chat-compose-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.chat-compose-toolbar__left {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  position: relative;
+}
+
+.chat-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  padding: 0.2rem 1rem;
+  border: none;
+  border-radius: 10rem;
+  background: #fff;
+  font-size: 1.3rem;
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: var(--slate-700, #475263);
+  cursor: pointer;
+}
+
+.chat-agent-pill:hover {
+  background: #f8fafc;
+}
+
+.chat-agent-pill__caret {
+  width: 0.8rem;
+  height: 0.4rem;
+  transform: rotate(180deg);
+  transition: transform 0.15s ease;
+}
+
+.chat-agent-pill.is-open .chat-agent-pill__caret {
+  transform: rotate(0deg);
+}
+
+.chat-agent-menu {
+  position: absolute;
+  bottom: calc(100% + 0.6rem);
+  left: 0;
+  z-index: 40;
+  min-width: 14rem;
+  background: #fff;
+  border: 1px solid var(--slate-200, #b8bfca);
+  border-radius: 0.6rem;
+  padding: 0.4rem;
+  box-shadow: 0 8px 20px rgba(26, 30, 35, 0.12);
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-agent-menu__item {
+  border: none;
+  background: transparent;
+  padding: 0.6rem 1rem;
+  border-radius: 0.4rem;
+  text-align: left;
+  font-size: 1.3rem;
+  color: var(--slate-700, #475263);
+  cursor: pointer;
+}
+
+.chat-agent-menu__item:hover,
+.chat-agent-menu__item.is-selected {
+  background: var(--slate-50, #f0f1f3);
+  color: var(--blue-500, #1a76ff);
+  font-weight: 600;
+}
+
+.chat-compose-file-btn {
+  width: 2.6rem;
+  height: 2.6rem;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 0.4rem;
+}
+
+.chat-compose-file-btn:hover:not(:disabled) {
+  background: rgba(26, 30, 35, 0.06);
+}
+
+.chat-compose-file-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chat-compose-file-btn img {
+  width: 2.6rem;
+  height: 2.6rem;
+  display: block;
+}
+
+.chat-compose-send-btn {
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0.4rem;
+  border: none;
+  border-radius: 1.2rem;
+  background: var(--blue-500, #1a76ff);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+.chat-compose-send-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.chat-compose-send-btn:disabled {
+  background: var(--slate-300, #94a3b8);
+  cursor: not-allowed;
+}
+
+.chat-compose-send-btn img {
+  width: 1.6rem;
+  height: 1.6rem;
+  display: block;
+}
+
+/* 우측 지도 보고서 핀 & 클릭 말풍선 (Figma 245:5550, 245:6419) */
+.chat-map-report-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.chat-map-report-pin__icon {
+  width: 2.4rem;
+  height: 2.4rem;
+  flex-shrink: 0;
+  display: block;
+}
+
+.chat-map-report-pin__label {
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: var(--slate-500, #64748b);
+  text-shadow: 0 1px 3px rgba(255, 255, 255, 0.95), 0 0 6px rgba(255, 255, 255, 0.95);
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-map-report-pin.is-focused .chat-map-report-pin__label {
+  color: var(--slate-900, #1a1e23);
+}
+
+.chat-map-report-bubble {
+  position: relative;
+  background: #fff;
+  border: 1px solid var(--slate-500, #64748b);
+  border-radius: 0.6rem;
+  padding: 0.8rem 1.6rem;
+  max-width: 28rem;
+  font-size: 1.6rem;
+  font-weight: 600;
+  line-height: 1.7;
+  letter-spacing: -0.03rem;
+  color: #000;
+  word-break: keep-all;
+  box-shadow: 0 6px 18px rgba(26, 30, 35, 0.12);
 }
